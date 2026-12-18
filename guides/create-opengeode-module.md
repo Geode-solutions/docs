@@ -32,6 +32,12 @@ Rename `MyModule`, `mymodule` and `mylib` everywhere, files and folders included
 headers of the template predate OpenGeode 20: write the library declaration as shown in
 [The library class](#the-library-class) below.
 
+The template puts the files of a library in `include/mylib/` and `src/mylib/`. This guide
+uses the layout of the OpenGeode modules instead, `include/geode/<module>/<library>/`
+and `src/geode/<module>/<library>/`, here `geode/mymodule/mylib`: the headers are then
+included as `<geode/mymodule/mylib/...>`, next to the ones of OpenGeode. Either layout
+works: `FOLDER` gives it to `add_geode_library`.
+
 ## CMakeLists.txt
 
 The project finds OpenGeode, then declares each library with `add_geode_library`:

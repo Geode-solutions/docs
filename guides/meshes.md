@@ -25,7 +25,7 @@ example of a `PolygonalSurface2D`. The code is in C++ and Python; the
 | [`PolyhedralSolid`](/reference/cpp/opengeode-core/PolyhedralSolid)           | points and polyhedra                   | 3D         |
 | [`TetrahedralSolid`](/reference/cpp/opengeode-core/TetrahedralSolid)         | points and tetrahedra                  | 3D         |
 | [`HybridSolid`](/reference/cpp/opengeode-core/HybridSolid)                   | tetrahedra, hexahedra, prisms, pyramids | 3D         |
-| [`RegularGrid`](/reference/cpp/opengeode-core/RegularGrid-3)                 | cells of a regular grid, with points   | 2D, 3D     |
+| `RegularGrid` ([2D](/reference/cpp/opengeode-core/RegularGrid-2), [3D](/reference/cpp/opengeode-core/RegularGrid-3)) | cells of a regular grid, with points   | 2D, 3D     |
 | [`LightRegularGrid`](/reference/cpp/opengeode-core/LightRegularGrid)         | cells of a regular grid, no mesh storage | 2D, 3D     |
 
 The dimension is a template parameter in C++ (`geode::PolygonalSurface< 2 >`), with an

@@ -117,7 +117,8 @@ assert opengeode.input_extensions(opengeode.TriangulatedSurface3D) == ["og_tsf3d
 :::
 
 A file that cannot be read or written raises an exception: a `geode::OpenGeodeException`
-in C++, an `opengeode.OpenGeodeDataError` in Python.
+in C++. In Python, an unknown extension or a file that cannot be read raises an
+`opengeode.OpenGeodeDataError`, and a failed write an `opengeode.OpenGeodeInternalError`.
 
 ## The formats of OpenGeode-IO
 

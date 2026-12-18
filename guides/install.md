@@ -14,7 +14,7 @@ The wheels support Python 3.11 to 3.15, on Linux x86-64 (glibc 2.28 or newer:
 manylinux_2_28) and Windows x64. There is no wheel for macOS or for ARM processors.
 
 ```bash
-pip install opengeode-core
+pip install opengeode-core opengeode-io
 ```
 
 Each module is a wheel of its own, which installs the wheels it depends on:
@@ -29,7 +29,8 @@ Each module is a wheel of its own, which installs the wheels it depends on:
 
 The modules are released together: the [Reference](/reference/#install) page lists the
 versions documented on this site, and the other packages, commercial ones included. To
-install exactly these versions, pin them: `pip install opengeode-core==20.8.0`.
+install exactly these versions, pin every package you use:
+`pip install opengeode-core==20.8.0 opengeode-io==8.7.1`.
 
 Then import the packages:
 
