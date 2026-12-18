@@ -1,15 +1,16 @@
 """Generate the C++ API reference from the public headers of the released packages.
 
-    uv run --project scripts/reference scripts/reference/cpp_ref.py
+    uv run --project scripts/reference scripts/reference/cpp_ref.py [--allow-cpp-failure]
 
 1. Resolve the version and the repository of each modules.yml package from the Versions
    files (the repository names are runtime only: some are private).
 2. Download the Ubuntu archive of its release with `gh`, or over HTTPS when `gh` cannot
    (not installed or not logged in: the public releases only), and extract only its
    public headers, include/geode/**, into <package dir>/include/ (see package_dir: the
-   commercial packages stay out of .reference-cache). The archive is deleted right after. A package that cannot be fetched is skipped with a
-   warning: without access to the commercial releases, only the open-source ones are
-   documented.
+   commercial packages stay out of .reference-cache). The archive is deleted right
+   after. A package that cannot be fetched is skipped with a warning, and the others
+   are still documented; the run then fails, unless --allow-cpp-failure is given: without
+   access to the commercial releases, only the open-source ones are documented.
 3. Run Doxygen on these headers (XML only), from Doxyfile.in.
 4. Render one page per class, reference/cpp/<package>/<Class>.md, the free functions of
    each namespace, one index page per package, the sidebar fragment
@@ -22,6 +23,7 @@ paths of the archives and of the repositories stay out of the generated files.
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import os
@@ -1282,7 +1284,23 @@ def document_all(modules: list[Module], resolved: dict[str, str], includes: dict
     return packages
 
 
-def main() -> int:
+def annotate_skipped(names: list[str]) -> None:
+    """On GitHub Actions, a warning annotation for each package left out of the reference,
+    named by its PyPI name: its repository name may be private."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for name in names:
+        print(f"::warning title=C++ reference::{name}: not documented, see the log of the run", flush=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--allow-cpp-failure",
+        action="store_true",
+        help="exit with 0 when some packages cannot be fetched or documented (the others are)",
+    )
+    args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     start = time.monotonic()
     find_doxygen()
@@ -1292,15 +1310,15 @@ def main() -> int:
     for name in skipped:
         log.warning("%s: not in the Versions files, skipped", name)
 
+    # Every package is attempted; the exit status is decided at the end
     includes = fetch_all(modules, resolved, entries)
-    if not includes:
-        log.error("no package could be fetched")
-        return 1
     log.info("fetched %d packages in %.1fs", len(includes), time.monotonic() - start)
-
-    packages = document_all(modules, resolved, includes)
+    packages = document_all(modules, resolved, includes) if includes else []
+    documented = {package.module.name for package in packages}
+    missing = [module.name for module in modules if module.name in resolved and module.name not in documented]
+    annotate_skipped(missing)
     if not packages:
-        log.error("no package could be documented")
+        log.error("no package could be %s", "documented" if includes else "fetched")
         return 1
 
     clean_outputs()
@@ -1336,6 +1354,17 @@ def main() -> int:
         len(packages),
         time.monotonic() - start,
     )
+    if missing:
+        log.log(
+            logging.WARNING if args.allow_cpp_failure else logging.ERROR,
+            "%d of %d C++ packages not documented: %s%s",
+            len(missing),
+            len(missing) + len(packages),
+            ", ".join(missing),
+            " (--allow-cpp-failure)" if args.allow_cpp_failure else "",
+        )
+        if not args.allow_cpp_failure:
+            return 1
     return 0
 
 

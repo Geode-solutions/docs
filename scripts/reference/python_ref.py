@@ -91,12 +91,19 @@ def uv() -> str:
 
 
 def install(resolved: dict[str, str]) -> Path:
-    """Install the pinned packages into the venv; return its site-packages."""
-    if not (VENV_DIR / "pyvenv.cfg").exists():
+    """Install the pinned packages into the venv; return its site-packages.
+
+    The venv is recreated when its interpreter is gone: bin/python links to an
+    interpreter outside the venv, which a venv copied to another machine may not have.
+    Only wheels are installed (--no-build): a package without a wheel for this platform
+    fails instead of running its build script."""
+    python = VENV_DIR / "bin" / "python"
+    if not python.exists():  # follows the link: False when its interpreter is gone
+        shutil.rmtree(VENV_DIR, ignore_errors=True)
         subprocess.run([uv(), "venv", "--quiet", "--python", PYTHON, str(VENV_DIR)], check=True)
     requirements = [f"{name}=={version}" for name, version in resolved.items()]
     subprocess.run(
-        [uv(), "pip", "install", "--quiet", "--python", str(VENV_DIR / "bin" / "python"), *requirements],
+        [uv(), "pip", "install", "--quiet", "--no-build", "--python", str(python), *requirements],
         check=True,
     )
     (site_packages,) = VENV_DIR.glob("lib/python*/site-packages")

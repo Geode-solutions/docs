@@ -16,14 +16,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Builds the site; never sees the Netlify secrets, as it runs third-party code (npm
+  # lifecycle scripts, the generators and their dependencies)
   build:
     runs-on: ubuntu-24.04
-    env:
-      # Step conditions cannot read the secrets context: the deploy step tests these
-      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-      NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -31,7 +32,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - uses: astral-sh/setup-uv@v10
+      # Its own cache keeps the downloaded wheels of the Python reference
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install Doxygen
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends doxygen
       - name: Token
@@ -46,14 +48,17 @@ jobs:
         run: uv run --project scripts/reference scripts/reference/versions.py
       # Pull requests from forks can restore this cache: it never holds the headers of
       # the commercial packages, which cpp_ref.py keeps in .reference-commercial and this
-      # workflow downloads again on every run
+      # workflow downloads again on every run. The Python venv is not cached either: its
+      # bin/python links to an interpreter that another runner image may not have.
       - name: Cache the reference downloads
         uses: actions/cache@v6
         with:
-          path: .reference-cache
+          path: |
+            .reference-cache
+            !.reference-cache/py
           key: reference-${{ runner.os }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-${{ hashFiles('.reference-cache/versions.lock.json') }}
-          # New versions, same generators: reuse the Python venv and the headers of the
-          # packages whose version did not change
+          # New versions, same generators: reuse the headers of the packages whose
+          # version did not change
           restore-keys: |
             reference-${{ runner.os }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-
       - run: npm ci
@@ -62,8 +67,10 @@ jobs:
           # Without the App or the fallback token (pull requests from forks), the workflow
           # token still reads the public releases; the commercial packages are skipped
           GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
-        # On a pull request, a C++ reference that cannot be fetched at all does not fail
-        # the build; elsewhere it does, so that the site is never deployed without it
+        # Any C++ package that cannot be fetched or documented fails the build, so that
+        # the site is never deployed without it; each one gets a warning annotation. On a
+        # pull request, the site is built with the C++ packages that could be documented,
+        # none at all included.
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             npm run reference -- --allow-cpp-failure
@@ -76,14 +83,39 @@ jobs:
         with:
           name: site
           path: .vitepress/dist
-          include-hidden-files: true
           retention-days: 7
+
+  # Deploys the built site: the only job with the Netlify secrets, and it runs nothing
+  # but the pinned Netlify CLI. Pull requests from forks get no secrets: no deploy.
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Step conditions cannot read the secrets context: the deploy step tests these
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+    steps:
+      # Only .nvmrc, for the Node version of the CLI
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .nvmrc
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+          path: site
       - name: Deploy to Netlify
         if: env.NETLIFY_AUTH_TOKEN != '' && env.NETLIFY_SITE_ID != ''
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          deploy=(npx --yes netlify-cli@27 deploy --no-build --dir .vitepress/dist --site "$NETLIFY_SITE_ID")
+          deploy=(npx --yes netlify-cli@27.31.0 deploy --no-build --dir site --site "$NETLIFY_SITE_ID")
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             "${deploy[@]}" --alias "pr-$PR_NUMBER" --message "Pull request #$PR_NUMBER at $GITHUB_SHA"
           elif [ "$GITHUB_REF" = refs/heads/master ]; then

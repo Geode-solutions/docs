@@ -12,6 +12,7 @@ def site(monkeypatch, tmp_path):
     generators that record their calls."""
     calls = []
     codes = {}
+    argvs = []
     lock = tmp_path / "versions.lock.json"
     outputs = tuple(tmp_path / f"output-{index}" for index in range(3))
 
@@ -19,8 +20,10 @@ def site(monkeypatch, tmp_path):
         def __init__(self, name):
             self.name = name
 
-        def main(self):
+        def main(self, argv=None):
             calls.append(self.name)
+            if argv is not None:
+                argvs.append(argv)
             for path in outputs:
                 path.touch()
             if self.name == "cpp" and "cpp" not in codes:
@@ -40,7 +43,14 @@ def site(monkeypatch, tmp_path):
     monkeypatch.setattr(build.versions, "load_modules", lambda: modules)
     monkeypatch.setattr(build.cpp_ref, "CPP_DIR", tmp_path / "cpp")
     monkeypatch.setattr(build.versions, "resolve_versions", lambda modules, a, b: (dict(resolved), []))
-    return SimpleNamespace(calls=calls, codes=codes, resolved=resolved, outputs=outputs, cpp=tmp_path / "cpp")
+    return SimpleNamespace(
+        calls=calls,
+        codes=codes,
+        argvs=argvs,
+        resolved=resolved,
+        outputs=outputs,
+        cpp=tmp_path / "cpp",
+    )
 
 
 def test_runs_every_generator_in_order_then_skips_when_unchanged(site):
@@ -101,3 +111,9 @@ def test_a_missing_cpp_package_regenerates(site):
     (site.cpp / "opengeode-core").rmdir()
     build.main([])
     assert site.calls == ["python", "vease", "cpp", "crosslink"]
+
+
+@pytest.mark.parametrize("argv, cpp_argv", [([], []), (["--allow-cpp-failure"], ["--allow-cpp-failure"])])
+def test_only_cpp_ref_gets_allow_cpp_failure(site, argv, cpp_argv):
+    build.main(argv)
+    assert site.argvs == [cpp_argv]

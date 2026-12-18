@@ -771,3 +771,70 @@ def test_detail_bases_are_left_out():
         "geode::VertexSet",
         "CoordinateReferenceSystemManagers< dimension >",
     ]
+
+
+@pytest.fixture
+def cpp_main(monkeypatch, tmp_path):
+    """cpp_ref.main on two packages, one open-source and one commercial, with fake
+    downloads: `fetched` lists the packages whose headers can be fetched."""
+    modules = [module("opengeode-core"), Module("geode-secret", "geode_secret", "Secret", "commercial")]
+    entries = [{"python": "opengeode-core", "repo": "OpenGeode"}, {"python": "geode-secret", "repo": "Secret-Repo"}]
+    fetched = ["opengeode-core", "geode-secret"]
+
+    def fetch_all(modules, resolved, entries):
+        return {name: tmp_path / name for name in fetched}
+
+    def document_all(modules, resolved, includes):
+        return [cpp_ref.Package(found, resolved[found.name], [], []) for found in modules if found.name in includes]
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(cpp_ref, "CPP_DIR", tmp_path / "cpp")
+    monkeypatch.setattr(cpp_ref, "INDEX_FILE", tmp_path / "cpp-index.json")
+    monkeypatch.setattr(cpp_ref, "find_doxygen", lambda: "doxygen")
+    monkeypatch.setattr(cpp_ref.versions, "load_modules", lambda: modules)
+    monkeypatch.setattr(cpp_ref.versions, "fetch_versions", lambda: (entries, []))
+    monkeypatch.setattr(
+        cpp_ref.versions, "resolve_versions", lambda modules, a, b: ({found.name: "1.0.0" for found in modules}, [])
+    )
+    monkeypatch.setattr(cpp_ref, "fetch_all", fetch_all)
+    monkeypatch.setattr(cpp_ref, "document_all", document_all)
+    monkeypatch.setattr(cpp_ref, "render_package", lambda package: ([], {}))
+    return fetched
+
+
+def test_main_succeeds_when_every_package_is_documented(cpp_main):
+    assert cpp_ref.main([]) == 0
+    assert cpp_ref.CPP_DIR.joinpath("sidebar.json").exists()
+
+
+def test_main_fails_when_a_package_is_skipped_but_documents_the_others(cpp_main, caplog):
+    cpp_main.remove("geode-secret")
+    assert cpp_ref.main([]) == 1
+    assert "1 of 2 C++ packages not documented: geode-secret" in caplog.text
+    sidebar = json.loads(cpp_ref.CPP_DIR.joinpath("sidebar.json").read_text())
+    assert [item["text"] for group in sidebar for item in group["items"]] == ["opengeode-core"]
+
+
+def test_main_allows_a_partial_reference_with_allow_cpp_failure(cpp_main):
+    cpp_main.remove("geode-secret")
+    assert cpp_ref.main(["--allow-cpp-failure"]) == 0
+
+
+@pytest.mark.parametrize("argv", [[], ["--allow-cpp-failure"]])
+def test_main_fails_when_no_package_is_fetched(cpp_main, caplog, argv):
+    cpp_main.clear()
+    assert cpp_ref.main(argv) == 1
+    assert "no package could be fetched" in caplog.text
+
+
+@pytest.mark.parametrize("actions", [True, False])
+def test_main_annotates_each_skipped_package_by_its_pypi_name(cpp_main, monkeypatch, capsys, actions):
+    if actions:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    cpp_main.remove("geode-secret")
+    cpp_ref.main(["--allow-cpp-failure"])
+    out = capsys.readouterr().out
+    annotations = [line for line in out.splitlines() if line.startswith("::warning")]
+    expected = "::warning title=C++ reference::geode-secret: not documented, see the log of the run"
+    assert annotations == ([expected] if actions else [])
+    assert "Secret-Repo" not in out
