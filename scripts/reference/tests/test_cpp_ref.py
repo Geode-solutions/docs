@@ -1392,6 +1392,32 @@ def test_template_bases_link_to_the_template_page_with_their_arguments():
     assert "{#geode.Inner.inner}" in pages["geode::Inner"]
 
 
+def test_two_instantiations_of_a_template_base_are_two_groups():
+    pages = inherited_pages(
+        {
+            "core": [
+                class_xml("geode::Coordinates", members=[("value", "method", "")], template=["dimension"]),
+                class_xml(
+                    "geode::Mixed",
+                    [
+                        ("geode::Coordinates< 2 >", "classgeode_1_1Coordinates"),
+                        ("geode::Coordinates< 3 >", "classgeode_1_1Coordinates"),
+                    ],
+                    [("own", "method", "")],
+                ),
+            ]
+        }
+    )
+    mixed = pages["geode::Mixed"]
+    assert group_headings(mixed) == [
+        ("Coordinates< 2 >", "/reference/cpp/core/Coordinates", "inherited-Coordinates-2"),
+        ("Coordinates< 3 >", "/reference/cpp/core/Coordinates", "inherited-Coordinates-3"),
+    ]
+    # One value per base: a call on the class must name the base
+    assert inherited_section(mixed).count("method, ambiguous") == 2
+    assert "name it through its base (`Base::name`)" in inherited_section(mixed)
+
+
 def test_bases_of_other_packages_link_to_their_pages():
     pages = inherited_pages(
         {

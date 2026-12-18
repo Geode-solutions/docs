@@ -1396,10 +1396,17 @@ def inherited_groups(page: ClassPage, registry: ClassRegistry) -> list[Inherited
     """The members a class gets from its public bases, by base, nearest first (a
     breadth-first walk, in the order of the declarations). A member is left out when a
     class between it and the class, the class included, declares the same name (an
-    override or a hiding); a base reached twice (a diamond) is listed once. A name that
+    override or a hiding); a base reached twice with the same template arguments (a
+    diamond) is listed once. A name that
     several bases declare is ambiguous on the class: such members are marked."""
     groups: list[InheritedGroup] = []
-    visited = {page.cls.qualname}
+
+    def instance(cls: CppClass, name: str) -> tuple[str, str]:
+        """A class with the template arguments it is named with: Corners< 2 > and
+        Corners< 3 > are two bases, though they have one page."""
+        return cls.qualname, re.sub(r"\s+", "", _template_args(_normalize(name)))
+
+    visited = {instance(page.cls, page.cls.qualname)}
     queue = [(page, {}, frozenset(page.cls.declared))]
     while queue:
         current, bindings, hidden = queue.pop(0)
@@ -1412,9 +1419,9 @@ def inherited_groups(page: ClassPage, registry: ClassRegistry) -> list[Inherited
                 same_template = strip_template_args(name) == strip_template_args(base.name)
                 refid = base.refid if same_template else ""
                 target = registry.lookup(name, scope, current.package, refid)
-                if target is None or target.cls.qualname in visited:
+                if target is None or instance(target.cls, name) in visited:
                     continue
-                visited.add(target.cls.qualname)
+                visited.add(instance(target.cls, name))
                 members: dict[str, InheritedMember] = {}
                 for member in target.cls.members:
                     if member.name in hidden or member.name in members or not is_inherited(member, target.cls):
