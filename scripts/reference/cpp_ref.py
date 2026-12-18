@@ -39,6 +39,7 @@ import textwrap
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -1123,12 +1124,16 @@ FOREIGN_NAMESPACES = frozenset({"std", "absl", "bitsery", "nlohmann"})
 
 def member_types(member: Member, template_names: set[str] | frozenset[str] = frozenset()) -> list[tuple[str, str]]:
     """The types a member declaration uses, as (target, text) for types_paragraph: the
-    names of its type and of the types of its parameters, looked up from its scope (a
-    target is resolved as resolve_links does). The names of other libraries (std::...)
-    and the template parameters of the member and of its class are left out; the other
-    names (keywords, numbers) resolve to no class and drop out."""
+    names of its type and of the types of its parameters, written in its scope
+    (type_resolver looks them up from there). Left out: the names of other libraries
+    (std::...), the template parameters of the member and of its class, and the class
+    itself, as its members name it (on the page of a specialization, `RegularGrid` is
+    that specialization). The other names (keywords, numbers) resolve to no class and
+    drop out."""
     scope = split_qualname(member.qualname)[:-1]
     skipped = set(template_names) | _parameter_names(member.template_params)
+    if scope:
+        skipped.add(strip_template_args(scope[-1]))
     found: list[tuple[str, str]] = []
     for text in [member.type, *(param.type for param in member.params)]:
         text = _normalize(text or "")
@@ -1169,11 +1174,14 @@ def _member_sections(
     anchors: Anchors,
     found: dict[str, tuple[str, str]] | None = None,
     template_names: set[str] | frozenset[str] = frozenset(),
+    *,
+    types: bool = True,
 ) -> list[str]:
     """Members by name, the overloads of a name under one heading, then the documented
     classes their declarations use (render.types_paragraph). found, when given, gets the
     kind and the anchor of each qualified name (its first heading). template_names: the
-    template parameters of the class, never linked."""
+    template parameters of the class, never linked. types: false leaves the Types
+    paragraphs out (the namespace pages, to keep them small)."""
     by_name: dict[str, list[Member]] = {}
     for member in members:
         by_name.setdefault(member.name, []).append(member)
@@ -1184,20 +1192,20 @@ def _member_sections(
             found.setdefault(overloads[0].qualname, (overloads[0].kind, anchor))
         parts.append(render.heading(level, heading_text(name), anchor))
         texts = [_member_text(member) for member in overloads]
-        types = render.types_paragraph(
+        types_text = types and render.types_paragraph(
             found for member in overloads for found in member_types(member, template_names)
         )
         if len(set(texts)) == 1:
             parts.append(render._fence("\n\n".join(signature(member) for member in overloads), "cpp"))
-            if types:
-                parts.append(types)
+            if types_text:
+                parts.append(types_text)
             if texts[0]:
                 parts.append(texts[0])
         else:
             for index, (member, text) in enumerate(zip(overloads, texts, strict=True)):
                 parts.append(render._fence(signature(member), "cpp"))
-                if types and index == 0:
-                    parts.append(types)
+                if types_text and index == 0:
+                    parts.append(types_text)
                 if text:
                     parts.append(text)
     return parts
@@ -1601,40 +1609,70 @@ def add_inherited_members(packages: list[Package], pages_of: dict[str, list[Page
     return inherited
 
 
-def class_type_links(index: dict[str, dict], links: dict[str, str]) -> dict[str, str]:
-    """The links of the types the signatures use: the classes (links), and the aliases of
-    a class, whose index link is the page of that class (geode::Point3D -> the Point
-    page). The other aliases (geode::index_t) are no classes: not linked."""
-    type_links = dict(links)
-    for qualname, entry in index.items():
-        if entry["kind"] == "typedef" and "#" not in entry["link"]:
-            type_links.setdefault(strip_template_args(qualname), entry["link"])
-        elif entry["kind"] in CLASS_KINDS and "<" in qualname:
-            # An explicit specialization, by its arguments: geode::RegularGrid<3>
-            type_links[re.sub(r"\s+", "", qualname)] = entry["link"]
-    return type_links
+def _squeeze(name: str) -> str:
+    return re.sub(r"\s+", "", name)
+
+
+def type_resolver(index: dict[str, dict]) -> Callable[[str], str | None]:
+    """The link of a type of a signature (member_types), as C++ looks the name up: from
+    the scope of the member outwards, the first scope that declares the name, in any
+    kind, decides. Linked: a class, an explicit specialization written with its
+    arguments (RegularGrid< 3 >) to its own page, and an alias whose index link is the
+    page of a class (geode::Point3D -> the Point page). Not linked: any other kind (an
+    alias such as geode::index_t, a member typedef that hides a class of an outer
+    scope), and a template known only by its explicit specializations when the
+    arguments are not literals (RegularGrid< dimension >)."""
+    by_name = {_squeeze(qualname): entry for qualname, entry in index.items()}
+    # The templates documented only by explicit specializations: geode::RegularGrid
+    specialized = {
+        strip_template_args(name)
+        for name, entry in by_name.items()
+        if entry["kind"] in CLASS_KINDS and name.endswith(">")
+    }
+
+    def resolve(target: str) -> str | None:
+        parts = split_qualname(_squeeze(target))
+        name, scope = parts[-1], parts[:-1]
+        bare = strip_template_args(name)
+        args = name[len(bare) :]
+        for start in range(len(scope), -1, -1):
+            qualified = "::".join([*scope[:start], bare])
+            exact = by_name.get(qualified + args) if args else None
+            if exact is not None and exact["kind"] in CLASS_KINDS:
+                return exact["link"]
+            entry = by_name.get(qualified)
+            if entry is not None:
+                if entry["kind"] in CLASS_KINDS:
+                    return entry["link"]
+                if entry["kind"] == "typedef" and "#" not in entry["link"]:
+                    return entry["link"]
+                return None
+            if qualified in specialized:
+                return None
+        return None
+
+    return resolve
 
 
 def resolve_links(
-    markdown: str, links: dict[str, str], type_links: dict[str, str] | None = None, page_link: str = ""
+    markdown: str,
+    links: dict[str, str],
+    type_link: Callable[[str], str | None] | None = None,
+    page_link: str = "",
 ) -> str:
     """Resolve the class links of a page, looking a name up in the enclosing scopes:
-    geode::foo::Base, then geode::Base. The types paragraphs link to the pages of
-    type_links (default: links), page_link, the page itself, left out."""
+    geode::foo::Base, then geode::Base. The types paragraphs link the types type_link
+    resolves (type_resolver), page_link, the page itself, left out."""
 
     def canonicalize(target: str) -> str:
-        # An explicit specialization (types paragraphs: geode::RegularGrid<3>), else the
-        # name without its arguments; a class first, then an alias of a class
-        for name in dict.fromkeys([target, strip_template_args(target)]):
-            parts = split_qualname(name)
-            for table in (links, type_links or {}):
-                for start in range(len(parts) - 1, -1, -1):
-                    candidate = "::".join([*parts[:start], parts[-1]])
-                    if candidate in table:
-                        return candidate
+        parts = split_qualname(target)
+        for start in range(len(parts) - 2, -1, -1):
+            candidate = "::".join([*parts[:start], parts[-1]])
+            if candidate in links:
+                return candidate
         return target
 
-    return render.resolve_links(markdown, links, canonicalize, type_links=type_links, page_link=page_link)
+    return render.resolve_links(markdown, links, canonicalize, type_link=type_link, page_link=page_link)
 
 
 # --- packages ---------------------------------------------------------------------------
@@ -1752,7 +1790,7 @@ def render_namespace(
         parts.append(render._fence(f"#include <{header}>", "cpp"))
         for group in NAMESPACE_GROUPS:
             in_group = [member for member in by_header[header] if member_group(member, None) == group]
-            parts += _member_sections(in_group, 3, anchors, found)
+            parts += _member_sections(in_group, 3, anchors, found, types=False)
     return "\n\n".join(parts) + "\n"
 
 
@@ -2063,10 +2101,10 @@ def main(argv: list[str] | None = None) -> int:
         if entry["kind"] in CLASS_KINDS:
             links.setdefault(strip_template_args(qualname), entry["link"])
     count, total = 0, 0
-    type_links = class_type_links(index, links)
+    type_link = type_resolver(index)
     for package in packages:
         for page in pages_of[package.module.name]:
-            markdown = resolve_links(page.markdown, links, type_links, page.link)
+            markdown = resolve_links(page.markdown, links, type_link, page.link)
             page.path.parent.mkdir(parents=True, exist_ok=True)
             page.path.write_text(markdown)
             count += 1

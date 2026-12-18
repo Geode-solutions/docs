@@ -293,7 +293,7 @@ def render_symbols(
     enums = [s for s in by_name if s.kind == "class" and s.qualname not in class_links]
     if enums:
         parts.append(f"{'#' * (level - 1)} Enumerations")
-        parts += [render.render_class(s.obj, s.qualname, entries, level) for s in enums]
+        parts += [render.render_class(s.obj, s.qualname, entries, level, types=False) for s in enums]
     functions = [s for s in by_name if s.kind == "function"]
     if functions:
         parts.append(f"{'#' * (level - 1)} Functions")
@@ -309,13 +309,15 @@ def render_symbols(
                     entries,
                     level,
                     extra_docstring=extra,
+                    types=False,
                 )
             )
     constants = [s for s in by_name if s.kind == "attribute"]
     if constants:
         parts.append(f"{'#' * (level - 1)} Constants")
         parts += [
-            render.render_attribute(s.obj, s.qualname, entries, level, kind="attribute") for s in constants
+            render.render_attribute(s.obj, s.qualname, entries, level, kind="attribute", types=False)
+            for s in constants
         ]
     return parts
 
@@ -671,11 +673,14 @@ def main() -> int:
     # The types of the signatures link to the class pages only
     class_page_links = {entry["link"] for entry in index.values() if entry["kind"] == "class"}
     type_links = {path: link for path, link in links.items() if link in class_page_links}
+
+    def type_link(path: str) -> str | None:
+        return type_links.get(path) or type_links.get(canonicalize(path))
     count, total, largest = 0, 0, (0, "")
     for module in modules:
         for page in pages_of[module.name]:
             markdown = render.resolve_links(
-                page.markdown, links, canonicalize, type_links=type_links, page_link=page.link
+                page.markdown, links, canonicalize, type_link=type_link, page_link=page.link
             )
             page.path.parent.mkdir(parents=True, exist_ok=True)
             page.path.write_text(markdown)

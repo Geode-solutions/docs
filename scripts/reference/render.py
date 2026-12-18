@@ -291,8 +291,8 @@ _TYPES_RE = re.compile(f"\n\n{_TYPES_MARK}([^\n]*)")
 
 def types_paragraph(types: Iterable[tuple[str, str]]) -> str:
     """The types a signature uses, (target, text) each, for the paragraph under the
-    signature: resolve_links keeps those that name a class with a page (type_links), each
-    once, the class of the page itself left out. Empty without types."""
+    signature: resolve_links keeps those that name a class with a page (its type_link),
+    each once, the class of the page itself left out. Empty without types."""
     placeholders = dict.fromkeys(link_placeholder(target, text) for target, text in types)
     return _TYPES_MARK + "".join(placeholders) if placeholders else ""
 
@@ -330,31 +330,32 @@ def resolve_links(
     links: dict[str, str],
     canonicalize: Callable[[str], str] | None = None,
     *,
-    type_links: dict[str, str] | None = None,
+    type_link: Callable[[str], str | None] | None = None,
     page_link: str = "",
 ) -> str:
     """Replace the link placeholders by Markdown links, or code when there is no target.
 
     links maps symbol paths to page links; canonicalize maps a path to the path the links
     are keyed by (e.g. through griffe aliases). The types paragraphs (types_paragraph)
-    link only the types of type_links (default: links) but page_link, the page itself.
+    link the types type_link resolves (default: as the other links), page_link, the page
+    itself, left out.
     """
 
-    def lookup(target: str, table: dict[str, str]) -> str | None:
-        link = table.get(target)
+    def lookup(target: str) -> str | None:
+        link = links.get(target)
         if link is None and canonicalize is not None:
-            link = table.get(canonicalize(target))
+            link = links.get(canonicalize(target))
         return link
 
     def replace(match: re.Match) -> str:
-        link = lookup(match.group(1), links)
+        link = lookup(match.group(1))
         text = match.group(2)
         return f"[`{text}`]({link})" if link else f"`{text}`"
 
     def replace_types(match: re.Match) -> str:
         found: dict[str, str] = {}
         for placeholder in _LINK_RE.finditer(match.group(1)):
-            link = lookup(placeholder.group(1), links if type_links is None else type_links)
+            link = (type_link or lookup)(placeholder.group(1))
             if link and link != page_link and link not in found:
                 found[link] = placeholder.group(2)
         if not found:
@@ -477,13 +478,15 @@ def render_function(
     *,
     kind: str = "function",
     extra_docstring: str = "",
+    types: bool = True,
 ) -> str:
-    """A function, its overloads listed together under one heading."""
+    """A function, its overloads listed together under one heading, with the Types line
+    of its signatures unless types is false."""
     is_method = kind in ("method", "property")
     parts = [heading(level, name, anchor_id(qualname))]
     docstrings = [_docstring(function) for function in functions]
     signatures = [format_signature(function, name, is_method=is_method) for function in functions]
-    types = types_paragraph(
+    types = types and types_paragraph(
         found
         for function in functions
         for found in annotation_types(_function_annotations(function, is_method=is_method))
@@ -508,7 +511,7 @@ def render_function(
 
 
 def render_attribute(
-    attribute: griffe.Attribute, qualname: str, entries: list[dict], level: int, *, kind: str
+    attribute: griffe.Attribute, qualname: str, entries: list[dict], level: int, *, kind: str, types: bool = True
 ) -> str:
     """An attribute: its type, linked when it names a documented class, and its value."""
     name = attribute.name
@@ -519,7 +522,7 @@ def render_attribute(
     if attribute.value is not None and "property" not in attribute.labels:
         declaration += f" = {clean_annotation(str(attribute.value))}"
     parts.append(_fence(declaration, "python"))
-    types = types_paragraph(annotation_types([attribute.annotation]))
+    types = types and types_paragraph(annotation_types([attribute.annotation]))
     if types:
         parts.append(types)
     if "property" in attribute.labels:
@@ -707,10 +710,10 @@ def _class_description_parts(cls: griffe.Class) -> list[str]:
 
 
 def _class_member_parts(
-    cls: griffe.Class, qualname: str, entries: list[dict], level: int
+    cls: griffe.Class, qualname: str, entries: list[dict], level: int, *, types: bool = True
 ) -> tuple[list[str], list[tuple[int, str]]]:
     """The enumeration values of a class (a `Members:` line), then its members, each with
-    its _member_order rank, rendered at level."""
+    its _member_order rank, rendered at level; types: with their Types lines."""
     parts = []
     members = class_members(cls)
     if is_enum(cls):
@@ -729,10 +732,12 @@ def _class_member_parts(
         rank = _member_order(item)[0]
         member_qualname = f"{qualname}.{name}"
         if isinstance(member, griffe.Class):
-            ranked.append((rank, render_class(member, member_qualname, entries, level)))
+            ranked.append((rank, render_class(member, member_qualname, entries, level, types=types)))
         elif isinstance(member, griffe.Attribute):
             kind = "property" if "property" in member.labels else "attribute"
-            ranked.append((rank, render_attribute(member, member_qualname, entries, level, kind=kind)))
+            ranked.append(
+                (rank, render_attribute(member, member_qualname, entries, level, kind=kind, types=types))
+            )
         elif overloads or isinstance(member, griffe.Function):
             functions = overloads or [member]
             extra = _docstring(member) if overloads and member is not None else ""
@@ -741,20 +746,30 @@ def _class_member_parts(
                 (
                     rank,
                     render_function(
-                        name, functions, member_qualname, entries, level, kind=kind, extra_docstring=extra
+                        name,
+                        functions,
+                        member_qualname,
+                        entries,
+                        level,
+                        kind=kind,
+                        extra_docstring=extra,
+                        types=types,
                     ),
                 )
             )
     return parts, ranked
 
 
-def render_class(cls: griffe.Class, qualname: str, entries: list[dict], level: int = 3) -> str:
+def render_class(
+    cls: griffe.Class, qualname: str, entries: list[dict], level: int = 3, *, types: bool = True
+) -> str:
     """A class within a page (an enumeration, a nested class): declaration, bases,
-    docstring, then its members, one heading each, a level below."""
+    docstring, then its members, one heading each, a level below; types: with their
+    Types lines."""
     parts = _class_heading_parts(cls, level, anchor_id(qualname))
     parts += _class_description_parts(cls)
     entries.append(_entry(qualname, cls.path, cls.name, "class"))
-    values, ranked = _class_member_parts(cls, qualname, entries, level + 1)
+    values, ranked = _class_member_parts(cls, qualname, entries, level + 1, types=types)
     parts += values + [markdown for _, markdown in ranked]
     return "\n\n".join(parts)
 

@@ -1592,6 +1592,17 @@ def test_member_types_are_the_names_of_its_type_and_parameters_from_its_scope():
     ]
 
 
+def types_line(members, index, page_link):
+    """The Types lines of members rendered and resolved against index."""
+    links = {}
+    for name, entry in index.items():
+        if entry["kind"] in cpp_ref.CLASS_KINDS:
+            links.setdefault(cpp_ref.strip_template_args(name), entry["link"])
+    markdown = "\n\n".join(cpp_ref._member_sections(members, 3, cpp_ref.Anchors())) + "\n"
+    resolved = cpp_ref.resolve_links(markdown, links, cpp_ref.type_resolver(index), page_link)
+    return [line for line in resolved.splitlines() if line.startswith("Types: ")]
+
+
 def test_the_types_paragraph_links_classes_and_aliases_of_classes_only():
     index = {
         "geode::Line": {"kind": "class", "link": "/l/Line"},
@@ -1600,9 +1611,6 @@ def test_the_types_paragraph_links_classes_and_aliases_of_classes_only():
         "geode::BRep": {"kind": "class", "link": "/l/BRep"},
         "geode::BRep::BoundaryCornerRange": {"kind": "class", "link": "/l/BRep-BoundaryCornerRange"},
     }
-    links = {name: entry["link"] for name, entry in index.items() if entry["kind"] == "class"}
-    type_links = cpp_ref.class_type_links(index, links)
-    assert type_links["geode::Line3D"] == "/l/Line" and "geode::index_t" not in type_links
     member = cpp_ref.Member(
         kind="function",
         name="boundaries",
@@ -1610,14 +1618,24 @@ def test_the_types_paragraph_links_classes_and_aliases_of_classes_only():
         type="BoundaryCornerRange",
         params=[cpp_ref.Param("const Line3D &", "line"), cpp_ref.Param("index_t", "id"), cpp_ref.Param("const BRep &")],
     )
-    markdown = "\n\n".join(cpp_ref._member_sections([member], 3, cpp_ref.Anchors()))
-    resolved = cpp_ref.resolve_links(markdown, links, type_links, "/l/BRep")
-    assert "\n\nTypes: [`BoundaryCornerRange`](/l/BRep-BoundaryCornerRange), [`Line3D`](/l/Line)" in resolved
-    assert "index_t`]" not in resolved and "[`BRep`]" not in resolved
-    # Without the type links (default: the class links), the alias is not linked
-    assert "\n\nTypes: [`BoundaryCornerRange`](/l/BRep-BoundaryCornerRange)\n" in cpp_ref.resolve_links(
-        markdown + "\n", links, page_link="/l/BRep"
-    )
+    # The class itself (BRep) and the alias of no class (index_t) are not linked
+    assert types_line([member], index, "/l/BRep") == [
+        "Types: [`BoundaryCornerRange`](/l/BRep-BoundaryCornerRange), [`Line3D`](/l/Line)"
+    ]
+
+
+def test_a_member_typedef_hides_the_class_of_an_outer_scope():
+    index = {
+        "geode::Mapping": {"kind": "struct", "link": "/l/Mapping"},
+        "geode::A": {"kind": "class", "link": "/l/A"},
+        "geode::A::Mapping": {"kind": "typedef", "link": "/l/A#geode.A.Mapping"},
+        "geode::B": {"kind": "class", "link": "/l/B"},
+    }
+    in_a = cpp_ref.Member(kind="function", name="mapping", qualname="geode::A::mapping", type="const Mapping &")
+    in_b = cpp_ref.Member(kind="function", name="mapping", qualname="geode::B::mapping", type="const Mapping &")
+    # In A, Mapping is A::Mapping, an alias of no class page: plain; in B, the class
+    assert types_line([in_a], index, "/l/A") == []
+    assert types_line([in_b], index, "/l/B") == ["Types: [`Mapping`](/l/Mapping)"]
 
 
 def test_the_types_paragraph_links_an_explicit_specialization_to_its_page():
@@ -1625,23 +1643,43 @@ def test_the_types_paragraph_links_an_explicit_specialization_to_its_page():
         "geode::RegularGrid< 2 >": {"kind": "class", "link": "/l/RegularGrid-2"},
         "geode::RegularGrid< 3 >": {"kind": "class", "link": "/l/RegularGrid-3"},
         "geode::Corner": {"kind": "class", "link": "/l/Corner"},
+        "geode::Builder< 3 >": {"kind": "class", "link": "/l/Builder-3"},
     }
-    links = {}
-    for name, entry in index.items():
-        links.setdefault(cpp_ref.strip_template_args(name), entry["link"])
-    type_links = cpp_ref.class_type_links(index, links)
-    member = cpp_ref.Member(
-        kind="typedef", name="RegularGrid3D", qualname="geode::RegularGrid3D", type="RegularGrid< 3 >"
+    alias = cpp_ref.Member(kind="typedef", name="RegularGrid3D", qualname="geode::RegularGrid3D", type="RegularGrid< 3 >")
+    corner = cpp_ref.Member(
+        kind="function", name="f", qualname="geode::f", type="void", params=[cpp_ref.Param("const Corner< 3 >&", "c")]
     )
-    other = cpp_ref.Member(
+    dependent = cpp_ref.Member(
         kind="function",
-        name="f",
-        qualname="geode::f",
+        name="g",
+        qualname="geode::g",
         type="void",
-        params=[cpp_ref.Param("const Corner< 3 >&", "corner")],
+        params=[cpp_ref.Param("const RegularGrid< dimension >&", "grid")],
+        template_params=["index_t dimension"],
     )
-    markdown = "\n\n".join(cpp_ref._member_sections([member, other], 3, cpp_ref.Anchors())) + "\n"
-    resolved = cpp_ref.resolve_links(markdown, links, type_links)
-    assert "Types: [`RegularGrid< 3 >`](/l/RegularGrid-3)\n" in resolved
+    assert types_line([alias], index, "/l/x") == ["Types: [`RegularGrid< 3 >`](/l/RegularGrid-3)"]
     # Without a page of its own, the specialization links to its template
-    assert "Types: [`Corner< 3 >`](/l/Corner)\n" in resolved
+    assert types_line([corner], index, "/l/x") == ["Types: [`Corner< 3 >`](/l/Corner)"]
+    # Dependent arguments, and the template has no page: plain
+    assert types_line([dependent], index, "/l/x") == []
+
+
+def test_on_a_specialization_page_the_class_name_is_the_page_itself():
+    index = {
+        "geode::Builder< 2 >": {"kind": "class", "link": "/l/Builder-2"},
+        "geode::Builder< 3 >": {"kind": "class", "link": "/l/Builder-3"},
+        "geode::Grid": {"kind": "class", "link": "/l/Grid"},
+    }
+    member = cpp_ref.Member(
+        kind="function",
+        name="create",
+        qualname="geode::Builder< 3 >::create",
+        type="std::unique_ptr< Builder >",
+        params=[cpp_ref.Param("Grid &", "grid")],
+    )
+    assert types_line([member], index, "/l/Builder-3") == ["Types: [`Grid`](/l/Grid)"]
+
+
+def test_namespace_listings_have_no_types_paragraph():
+    member = cpp_ref.Member(kind="function", name="f", qualname="geode::f", type="Grid")
+    assert not any("Types" in part for part in cpp_ref._member_sections([member], 3, cpp_ref.Anchors(), types=False))

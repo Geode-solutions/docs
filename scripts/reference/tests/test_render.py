@@ -344,11 +344,13 @@ def test_the_types_paragraph_links_only_the_classes_with_a_page_once():
     markdown = f"### f\n\n```python\ndef f(m: Mesh) -> Point\n```\n\n{types}\n\nDoc."
     links = {"pkg.Mesh": "/m", "pkg.Point": "/p", "pkg.f": "/x#pkg.f"}
     type_links = {"pkg.Mesh": "/m", "pkg.Point": "/p"}
-    resolved = render.resolve_links(markdown, links, type_links=type_links)
+    resolved = render.resolve_links(markdown, links, type_link=type_links.get)
     assert resolved.endswith("```\n\nTypes: [`Mesh`](/m), [`Point`](/p)\n\nDoc.")
     # The page itself is not linked; without any type left, no paragraph
-    assert "Types: [`Point`](/p)\n" in render.resolve_links(markdown, links, type_links=type_links, page_link="/m")
-    assert render.resolve_links(markdown, links, type_links={}) == (
+    assert "Types: [`Point`](/p)\n" in render.resolve_links(
+        markdown, links, type_link=type_links.get, page_link="/m"
+    )
+    assert render.resolve_links(markdown, links, type_link={}.get) == (
         "### f\n\n```python\ndef f(m: Mesh) -> Point\n```\n\nDoc."
     )
     assert render.types_paragraph([]) == ""
@@ -366,9 +368,11 @@ def test_the_types_of_a_function_are_those_of_its_annotations():
     entries = []
     markdown = render.render_function("f", [module["f"]], "pkg.f", entries, 3)
     links = {"pkg.Mesh": "/Mesh", "pkg.Point": "/Point", "other.Base": "/Base", "pkg.A": "/A"}
-    resolved = render.resolve_links(markdown, links, type_links=links)
+    resolved = render.resolve_links(markdown, links, type_link=links.get)
     # Builtins (list, int, dict, str) resolve to no class
     assert "Types: [`Mesh`](/Mesh), [`Base`](/Base), [`Point`](/Point)" in resolved
     method = render.render_function("g", [module["A"]["g"]], "pkg.A.g", entries, 4, kind="method")
     # self is left out; the class of the page is not linked to itself
-    assert "Types: [`Point`](/Point)\n" in render.resolve_links(method, links, type_links=links, page_link="/A") + "\n"
+    assert "Types: [`Point`](/Point)\n" in render.resolve_links(method, links, type_link=links.get, page_link="/A") + "\n"
+    # No Types line when asked for none (the functions of a module page)
+    assert "Types" not in render.render_function("f", [module["f"]], "pkg.f", entries, 3, types=False)
