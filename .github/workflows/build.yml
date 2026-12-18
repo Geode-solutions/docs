@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 30
     env:
       # Part of the cache key below: the Doxygen XML of the cached packages depends on it
-      DOXYGEN_VERSION: 1.15.0
+      DOXYGEN_VERSION: 1.18.0
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,7 +41,7 @@ jobs:
       # headers differently, and loses classes such as geode::OpenGeodeBasicLibrary
       - name: Install Doxygen
         env:
-          DOXYGEN_SHA256: 0ec2e5b2c3cd82b7106d19cb42d8466450730b8cb7a9e85af712be38bf4523a1
+          DOXYGEN_SHA256: 14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90
         run: |
           archive="doxygen-$DOXYGEN_VERSION.linux.bin.tar.gz"
           curl -fsSL -o "$RUNNER_TEMP/$archive" \

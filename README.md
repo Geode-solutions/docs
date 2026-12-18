@@ -7,7 +7,7 @@ built with [VitePress](https://vitepress.dev).
 ## Build locally
 
 You need [nvm](https://github.com/nvm-sh/nvm), [uv](https://docs.astral.sh/uv/) and
-Doxygen 1.15 or later ([release binaries](https://www.doxygen.nl/download.html); the older
+Doxygen 1.18 or later ([release binaries](https://www.doxygen.nl/download.html); the older
 Doxygen of some Linux distributions loses classes declared through the library macros).
 
 ```sh
