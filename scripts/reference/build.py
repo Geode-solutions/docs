@@ -45,10 +45,12 @@ GENERATOR_FILES = ("*.py", "Doxyfile.in", "*.yml")
 OUTPUTS = (
     python_ref.PYTHON_DIR / "sidebar.json",
     python_ref.INDEX_FILE,
+    python_ref.INHERITED_FILE,
     formats_ref.OUTPUT_FILE,
     vease_routes.ROUTES_DIR / "sidebar.json",
     cpp_ref.CPP_DIR / "sidebar.json",
     cpp_ref.INDEX_FILE,
+    cpp_ref.INHERITED_FILE,
 )
 
 GENERATORS = (

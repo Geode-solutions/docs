@@ -346,8 +346,10 @@ def inheriting(tmp_path):
         module = Module(name, name, name.title(), "open-source")
         path = tmp_path / f"reference/python/{name}.md"
         pages_of[name] = python_ref.render_package(module, "1.0.0", modules[name], symbols, path, f"/reference/python/{name}")
-    python_ref.add_inherited_members(pages_of)
-    return {page.link: page.markdown for pages in pages_of.values() for page in pages}
+    inherited = python_ref.add_inherited_members(pages_of)
+    markdown = {page.link: page.markdown for pages in pages_of.values() for page in pages}
+    markdown["inherited"] = inherited
+    return markdown
 
 
 def inherited(markdown: str) -> str:
@@ -405,3 +407,23 @@ def test_a_failing_method_resolution_order_is_logged(caplog):
 
     assert python_ref.inherited_section(Broken(), "pkg", {}) == ""
     assert "pkg.Broken: no inherited members, its method resolution order fails: inconsistent bases" in caplog.text
+
+
+def test_the_inherited_members_are_indexed_by_their_name_on_the_class(inheriting):
+    inherited = inheriting["inherited"]
+    assert inherited["pkg.Mesh.make"] == {
+        "name": "make",
+        "kind": "method",
+        "package": "pkg",
+        "link": "/reference/python/pkg/Base#pkg.Base.make",
+        "inherited_from": "pkg.Base",
+    }
+    # From a base of another package; static and class methods are methods, as in the index
+    assert inherited["pkg.Mesh.root_method"]["inherited_from"] == "other.Root"
+    assert inherited["pkg.Mesh.root_method"]["package"] == "other"
+    assert inherited["pkg.Mesh.create"]["kind"] == "method"
+    assert inherited["pkg.Mesh.name"]["kind"] == "property"
+    # Neither the members the class redefines nor those of its mixin
+    assert "pkg.Mesh.shared" not in inherited
+    assert "pkg.Mesh.mixed" not in inherited
+    assert not any(name.startswith(("pkg.Lonely.", "other.Root.")) for name in inherited)

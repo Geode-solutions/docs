@@ -53,6 +53,8 @@ CPP_CACHE = CACHE_DIR / "cpp"
 # included, can restore: these files never go there, and CI downloads them on every run.
 COMMERCIAL_DIR = ROOT / ".reference-commercial"
 INDEX_FILE = CACHE_DIR / "cpp-index.json"
+# The members each class gets from its bases, {Class::member: ..., inherited_from}
+INHERITED_FILE = CACHE_DIR / "cpp-inherited.json"
 DOXYFILE_IN = Path(__file__).resolve().parent / "Doxyfile.in"
 CPP_DIR = ROOT / "reference" / "cpp"
 CPP_LINK = "/reference/cpp"
@@ -1268,6 +1270,7 @@ class InheritedMember:
     link: str = ""  # the member on the page of its class
     # Declared by several bases: a call on the class must name the base (`Base::name`)
     ambiguous: bool = False
+    symbol_kind: str = ""  # its kind in the index: function, variable, typedef, enum
 
 
 @dataclass
@@ -1275,6 +1278,8 @@ class InheritedGroup:
     base: str  # the base as the class names it, without geode::: `Corners< 3 >`
     link: str  # the page of the base class
     members: list[InheritedMember] = field(default_factory=list)
+    qualname: str = ""  # the class of that page: geode::Corners
+    package: str = ""  # its package
 
 
 class ClassRegistry:
@@ -1432,10 +1437,15 @@ def inherited_groups(page: ClassPage, registry: ClassRegistry) -> list[Inherited
                         kind=member_kind(member),
                         brief=_first_paragraph(member.brief),
                         link=f"{target.link}#{anchor[1]}" if anchor else "",
+                        symbol_kind=member.kind,
                     )
                 if members:
                     base_name = display_name(_normalize(name).strip())
-                    groups.append(InheritedGroup(base_name, target.link, list(members.values())))
+                    groups.append(
+                        InheritedGroup(
+                            base_name, target.link, list(members.values()), target.cls.qualname, target.package
+                        )
+                    )
                 queue.append(
                     (target, template_bindings(target.cls.template_params, name), hidden | target.cls.declared)
                 )
@@ -1484,9 +1494,34 @@ def render_inherited(cls: CppClass, groups: list[InheritedGroup]) -> str:
     )
 
 
-def add_inherited_members(packages: list[Package], pages_of: dict[str, list[Page]]) -> None:
+def inherited_index(cls: CppClass, groups: list[InheritedGroup]) -> dict[str, dict]:
+    """The index entries of the members a class inherits, by the name of the member on
+    the class (geode::BRep::nb_corners): its name, kind, the package and the link of its
+    declaration on the page of its base, and that base (inherited_from: geode::Corners).
+    An ambiguous member is left out: the class cannot name it without its base."""
+    entries: dict[str, dict] = {}
+    for group in groups:
+        for member in group.members:
+            if member.ambiguous:
+                continue
+            name = _normalize(member.name).strip()
+            entries.setdefault(
+                f"{cls.qualname}::{name}",
+                {
+                    "name": name,
+                    "kind": member.symbol_kind,
+                    "package": group.package,
+                    "link": member.link or group.link,
+                    "inherited_from": group.qualname,
+                },
+            )
+    return entries
+
+
+def add_inherited_members(packages: list[Package], pages_of: dict[str, list[Page]]) -> dict[str, dict]:
     """Append the Inherited members section to the class pages of all packages, whose
-    bases may be classes of other packages."""
+    bases may be classes of other packages; return the index of these inherited members
+    (inherited_index)."""
     class_pages: list[tuple[Page, ClassPage]] = []
     for package in packages:
         by_qualname = {cls.qualname: cls for cls in package.classes}
@@ -1495,10 +1530,15 @@ def add_inherited_members(packages: list[Package], pages_of: dict[str, list[Page
                 found = ClassPage(by_qualname[page.qualname], package.module.name, page.link, page.members)
                 class_pages.append((page, found))
     registry = ClassRegistry([found for _, found in class_pages])
+    inherited: dict[str, dict] = {}
     for page, found in class_pages:
-        section = render_inherited(found.cls, inherited_groups(found, registry))
+        groups = inherited_groups(found, registry)
+        section = render_inherited(found.cls, groups)
         if section:
             page.markdown = page.markdown.rstrip("\n") + "\n\n" + section + "\n"
+            for qualname, entry in inherited_index(found.cls, groups).items():
+                inherited.setdefault(qualname, entry)
+    return inherited
 
 
 def resolve_links(markdown: str, links: dict[str, str]) -> str:
@@ -1934,7 +1974,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             index[qualname] = entry
 
-    add_inherited_members(packages, pages_of)
+    inherited = add_inherited_members(packages, pages_of)
 
     # Links between classes of all packages (bases), by qualified name
     links: dict[str, str] = {}
@@ -1952,11 +1992,13 @@ def main(argv: list[str] | None = None) -> int:
 
     write_json(CPP_DIR / "sidebar.json", sidebar(packages))
     write_json(INDEX_FILE, dict(sorted(index.items())))
+    write_json(INHERITED_FILE, {name: entry for name, entry in sorted(inherited.items()) if name not in index})
     log.info(
-        "wrote %d pages (%d kB) and %d symbols of %d packages in %.1fs",
+        "wrote %d pages (%d kB), %d symbols and %d inherited members of %d packages in %.1fs",
         count,
         total // 1000,
         len(index),
+        len(inherited),
         len(packages),
         time.monotonic() - start,
     )

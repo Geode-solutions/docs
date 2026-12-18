@@ -16,7 +16,8 @@ agents, [`/llms.txt`](/llms.txt) lists every section and the documented versions
 linked to the index of its package, `/llms/<package>.txt`. That index gives how to install
 the package, the guides that use it and its lists of pages by language,
 `/llms/<package>/<cpp|python|http>.txt`. [`/symbols.json`](/symbols.json) gives the page
-of any C++ or Python name.
+of any C++ or Python name, and [`/symbols-inherited.json`](/symbols-inherited.json) that of
+each member a class inherits, by its name on the class (`geode::BRep::nb_corners`).
 
 ## Install
 

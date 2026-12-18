@@ -209,6 +209,40 @@ function makeSite(reference) {
           package: "opengeode-core",
           link: `${brep}#opengeode.BRep.nb_blocks`,
         },
+        "opengeode.Corners3D": {
+          name: "Corners3D",
+          kind: "class",
+          package: "opengeode-core",
+          link: "/reference/python/opengeode-core/Corners3D",
+        },
+      }),
+    );
+    // BRep gets nb_corners from Corners3D, and create from geode::SurfaceMesh (in the
+    // fixture's terms); a member of a class left out of the build is dropped
+    write(
+      "reference/python/opengeode-core/Corners3D.md",
+      '---\ntitle: "Corners3D — Python API (opengeode-core 1.0.0)"\n' +
+        'description: "Python class opengeode.Corners3D of opengeode-core 1.0.0: Corners."\n---\n\n' +
+        "# Corners3D {#opengeode.Corners3D}\n\n### nb_corners {#opengeode.Corners3D.nb_corners}\n",
+    );
+    pages.push("reference/python/opengeode-core/Corners3D.md");
+    write(
+      ".reference-cache/python-inherited.json",
+      JSON.stringify({
+        "opengeode.BRep.nb_corners": {
+          name: "nb_corners",
+          kind: "method",
+          package: "opengeode-core",
+          link: "/reference/python/opengeode-core/Corners3D#opengeode.Corners3D.nb_corners",
+          inherited_from: "opengeode.Corners3D",
+        },
+        "opengeode.Gone.nb_corners": {
+          name: "nb_corners",
+          kind: "method",
+          package: "opengeode-core",
+          link: "/reference/python/opengeode-core/Corners3D#opengeode.Corners3D.nb_corners",
+          inherited_from: "opengeode.Corners3D",
+        },
       }),
     );
     write(
@@ -264,8 +298,25 @@ test("with the reference: twins, llms files and symbols that all resolve", async
   assert.deepEqual(Object.keys(symbols), [
     "geode::SurfaceMesh",
     "opengeode.BRep",
+    "opengeode.Corners3D",
     "opengeode.load_brep",
   ]);
+  // The inherited members, by their name on the class, in a file of their own
+  const symbolsFile = JSON.parse(read("symbols.json"));
+  assert.equal(symbolsFile.inherited, "/symbols-inherited.json");
+  assert.match(symbolsFile.description, /symbols-inherited\.json/);
+  assert.deepEqual(JSON.parse(read("symbols-inherited.json")).symbols, {
+    "opengeode.BRep.nb_corners": {
+      language: "python",
+      kind: "method",
+      package: "opengeode-core",
+      url: "/reference/python/opengeode-core/Corners3D#opengeode.Corners3D.nb_corners",
+      inherited_from: "opengeode.Corners3D",
+    },
+  });
+  assert.equal(read("symbols-inherited.json").split("\n").filter((line) => line.startsWith('"opengeode.')).length, 1);
+  assert.match(read("llms.txt"), /\[\/symbols-inherited\.json\]\(\/symbols-inherited\.json\)/);
+  assert.match(read("llms.txt"), /- \[Inherited members\]\(\/symbols-inherited\.json\): 1 members/);
   assert.equal(symbols["opengeode.load_brep"].language, "python");
   assert.equal(symbols["opengeode.BRep"].url, "/reference/python/opengeode-core/BRep");
   const llms = read("llms.txt");
@@ -280,7 +331,7 @@ test("with the reference: twins, llms files and symbols that all resolve", async
   );
   assert.match(
     core,
-    /- \[Python API\]\(\/llms\/opengeode-core\/python\.txt\): 3 pages, starting at \[OpenGeode\]\(\/reference\/python\/opengeode-core\.md\)/,
+    /- \[Python API\]\(\/llms\/opengeode-core\/python\.txt\): 4 pages, starting at \[OpenGeode\]\(\/reference\/python\/opengeode-core\.md\)/,
   );
   assert.match(core, /## Guides\n\n- \[Models\]\(\/guides\/models\.md\)/);
   assert.doesNotMatch(core, /SurfaceMesh\.md\): geode::SurfaceMesh/);
@@ -329,6 +380,7 @@ test("without the reference: hand-written pages only, no symbols.json", async ()
   await writeAgentFiles(siteConfig);
   assert.deepEqual(checkAgentFiles(outDir), []);
   assert.ok(!fs.existsSync(path.join(outDir, "symbols.json")));
+  assert.ok(!fs.existsSync(path.join(outDir, "symbols-inherited.json")));
   assert.ok(!fs.existsSync(path.join(outDir, "llms")));
   assert.doesNotMatch(read("llms.txt"), /symbols\.json/);
   assert.match(read("llms.txt"), /\[Vease\]\(\/reference\/vease\/index\.md\): Drive Vease\./);
@@ -360,5 +412,36 @@ test("checkAgentFiles reports dead links, missing pages and missing anchors", as
     "llms/opengeode-core/python.txt: /reference/python/gone.md does not exist",
     "symbols.json: geode::Gone: /reference/cpp/gone.md does not exist",
     "symbols.json: geode::SurfaceMesh::nope: no anchor #geode.SurfaceMesh.nope in /reference/cpp/opengeode-core/SurfaceMesh.md",
+    // The symbols.json written above names neither the inherited members nor their classes
+    "symbols.json: does not name /symbols-inherited.json as its inherited members",
+    "symbols-inherited.json: opengeode.BRep.nb_corners: its class is not in symbols.json",
+    "symbols-inherited.json: opengeode.BRep.nb_corners: opengeode.Corners3D is not in symbols.json",
+  ]);
+});
+
+test("checkAgentFiles checks the inherited members", async () => {
+  const { siteConfig, outDir } = makeSite(true);
+  await writeAgentFiles(siteConfig);
+  const file = path.join(outDir, "symbols-inherited.json");
+  const inherited = JSON.parse(fs.readFileSync(file, "utf-8"));
+  const member = inherited.symbols["opengeode.BRep.nb_corners"];
+  inherited.symbols = {
+    "opengeode.BRep.nope": { ...member, url: `${member.url.split("#")[0]}#opengeode.Corners3D.nope` },
+    "opengeode.Lost.nb_corners": member,
+    "opengeode.BRep.elsewhere": { ...member, url: "/reference/python/opengeode-core/BRep" },
+    "opengeode.BRep.orphan": { ...member, inherited_from: "opengeode.Gone" },
+  };
+  fs.writeFileSync(file, JSON.stringify(inherited));
+  assert.deepEqual(checkAgentFiles(outDir), [
+    "symbols-inherited.json: opengeode.BRep.nope: no anchor #opengeode.Corners3D.nope in /reference/python/opengeode-core/Corners3D.md",
+    "symbols-inherited.json: opengeode.Lost.nb_corners: its class is not in symbols.json",
+    "symbols-inherited.json: opengeode.BRep.elsewhere: /reference/python/opengeode-core/BRep is not on the page of opengeode.Corners3D",
+    "symbols-inherited.json: opengeode.BRep.orphan: opengeode.Gone is not in symbols.json",
+  ]);
+  fs.rmSync(file);
+  assert.deepEqual(checkAgentFiles(outDir), [
+    "llms.txt: /symbols-inherited.json does not exist",
+    "llms.txt: /symbols-inherited.json does not exist",
+    "symbols.json: its inherited members, /symbols-inherited.json, do not exist",
   ]);
 });

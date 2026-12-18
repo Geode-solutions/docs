@@ -6,12 +6,17 @@
 // - every site link `](/...)` of llms.txt, llms/<package>.txt and
 //   llms/<package>/<language>.txt names a file of the site;
 // - every URL of symbols.json, when there is one, has its Markdown source (<path>.md), and
-//   that source has the anchor of the URL.
+//   that source has the anchor of the URL;
+// - the same of symbols-inherited.json, which symbols.json then names (its `inherited`),
+//   and each of its members is a member of a class of symbols.json, inherited from
+//   another class of symbols.json (inherited_from) on whose page its URL is.
 //
 // Exits with 1 and lists the problems when there are some.
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { INHERITED_SYMBOLS, scopeOf } from "../.vitepress/agents.mjs";
 
 const REQUIRED = ["llms.txt", "sitemap.xml", "robots.txt"];
 const LINK_RE = /\]\((\/[^)\s]*)\)/g;
@@ -55,10 +60,9 @@ export function checkAgentFiles(dist) {
     }
   }
 
-  const symbolsFile = path.join(dist, "symbols.json");
-  if (fs.existsSync(symbolsFile)) {
-    const { symbols } = JSON.parse(fs.readFileSync(symbolsFile, "utf-8"));
-    const sources = new Map();
+  // Every URL of a symbol file names a page of the site, and its anchor an id of that page
+  const sources = new Map();
+  const checkUrls = (file, symbols) => {
     for (const [name, { url }] of Object.entries(symbols)) {
       const [page, anchor] = url.split("#");
       const markdown = fileOf(dist, `${page}.md`);
@@ -66,11 +70,40 @@ export function checkAgentFiles(dist) {
         sources.set(markdown, fs.existsSync(markdown) ? fs.readFileSync(markdown, "utf-8") : null);
       }
       const source = sources.get(markdown);
-      if (source === null) problems.push(`symbols.json: ${name}: ${page}.md does not exist`);
+      if (source === null) problems.push(`${file}: ${name}: ${page}.md does not exist`);
       else if (anchor && !hasAnchor(source, anchor)) {
-        problems.push(`symbols.json: ${name}: no anchor #${anchor} in ${page}.md`);
+        problems.push(`${file}: ${name}: no anchor #${anchor} in ${page}.md`);
       }
     }
+  };
+
+  const symbolsFile = path.join(dist, "symbols.json");
+  const inheritedFile = path.join(dist, INHERITED_SYMBOLS);
+  if (fs.existsSync(symbolsFile)) {
+    const { symbols, inherited: inheritedUrl } = JSON.parse(fs.readFileSync(symbolsFile, "utf-8"));
+    checkUrls("symbols.json", symbols);
+    if (inheritedUrl && !fs.existsSync(fileOf(dist, inheritedUrl))) {
+      problems.push(`symbols.json: its inherited members, ${inheritedUrl}, do not exist`);
+    }
+    if (fs.existsSync(inheritedFile)) {
+      if (inheritedUrl !== `/${INHERITED_SYMBOLS}`) {
+        problems.push(`symbols.json: does not name /${INHERITED_SYMBOLS} as its inherited members`);
+      }
+      const inherited = JSON.parse(fs.readFileSync(inheritedFile, "utf-8")).symbols;
+      checkUrls(INHERITED_SYMBOLS, inherited);
+      for (const [name, member] of Object.entries(inherited)) {
+        const owner = symbols[scopeOf(name, member.language)];
+        const base = symbols[member.inherited_from];
+        if (!owner) problems.push(`${INHERITED_SYMBOLS}: ${name}: its class is not in symbols.json`);
+        if (!base) {
+          problems.push(`${INHERITED_SYMBOLS}: ${name}: ${member.inherited_from} is not in symbols.json`);
+        } else if (base.url.split("#")[0] !== member.url.split("#")[0]) {
+          problems.push(`${INHERITED_SYMBOLS}: ${name}: ${member.url} is not on the page of ${member.inherited_from}`);
+        }
+      }
+    }
+  } else if (fs.existsSync(inheritedFile)) {
+    problems.push(`${INHERITED_SYMBOLS}: there is no symbols.json`);
   }
   return problems;
 }

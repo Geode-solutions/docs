@@ -48,6 +48,8 @@ from versions import CACHE_DIR, ROOT, Module
 PYTHON = "3.14"
 VENV_DIR = CACHE_DIR / "py"
 INDEX_FILE = CACHE_DIR / "python-index.json"
+# The members each class gets from its bases, {Class.member: ..., inherited_from}
+INHERITED_FILE = CACHE_DIR / "python-inherited.json"
 REFERENCE_DIR = ROOT / "reference"
 PYTHON_DIR = REFERENCE_DIR / "python"
 VEASE_DIR = REFERENCE_DIR / "vease"
@@ -496,6 +498,11 @@ def _is_inherited(name: str) -> bool:
 
 
 def inherited_section(cls: griffe.Class, package: str, pages: dict[str, ClassPage]) -> str:
+    """The Inherited members section of the page of a class (inherited_members)."""
+    return inherited_members(cls, package, pages)[0]
+
+
+def inherited_members(cls: griffe.Class, package: str, pages: dict[str, ClassPage]) -> tuple[str, dict[str, dict]]:
     """The Inherited members section of the page of a class: one table per base with a
     page, nearest first in the method resolution order, of the members the class gets
     from it and does not redefine: name, linked to its anchor on the page of the base,
@@ -503,14 +510,19 @@ def inherited_section(cls: griffe.Class, package: str, pages: dict[str, ClassPag
 
     A base with a private name (a mixin) has its members shown as the class's own; a base
     without a page (enum.Enum, a class of no documented package) gets no table, but its
-    members still hide the same names of farther bases, as Python resolves them."""
+    members still hide the same names of farther bases, as Python resolves them.
+
+    Also the index entries of these members, by member name: name, kind (as in the
+    index: a static or class method is a method), the package and the link of the page
+    of the base, and that base (inherited_from: opengeode.Corners3D)."""
     try:
         mro = cls.mro()
     except Exception as error:  # noqa: BLE001 - unresolvable bases: nothing to list
         log.warning("%s: no inherited members, its method resolution order fails: %s", cls.path, error)
-        return ""
+        return "", {}
     hidden = set(render.class_members(cls))
     groups = []
+    entries: dict[str, dict] = {}
     for base in mro:
         members = render.class_members(base)
         found = pages.get(base.path)
@@ -524,6 +536,13 @@ def inherited_section(cls: griffe.Class, package: str, pages: dict[str, ClassPag
                 link = f"{found.link}#{render.anchor_id(f'{found.qualname}.{name}')}"
                 summary = render.escape_text(render.member_summary(member, overloads))
                 rows.append((name, link, kind, summary))
+                entries[name] = {
+                    "name": name,
+                    "kind": "method" if kind.endswith("method") else kind,
+                    "package": found.package,
+                    "link": link,
+                    "inherited_from": found.qualname,
+                }
             if rows:
                 groups.append((base.name if found.package == package else found.qualname, found.link, rows))
         hidden |= set(members)
@@ -532,20 +551,25 @@ def inherited_section(cls: griffe.Class, package: str, pages: dict[str, ClassPag
         "resolution order, without those it redefines. Their documentation is on the pages of "
         "the bases."
     )
-    return render.inherited_section(intro, groups)
+    return render.inherited_section(intro, groups), entries
 
 
-def add_inherited_members(pages_of: dict[str, list[Page]]) -> None:
+def add_inherited_members(pages_of: dict[str, list[Page]]) -> dict[str, dict]:
     """Append the Inherited members section to every class page; the bases may be
-    documented in another package."""
+    documented in another package. Return the index of these inherited members, by their
+    name on the class: opengeode.BRep.nb_corners (inherited_members)."""
     pages = class_pages(pages_of)
+    inherited: dict[str, dict] = {}
     for package, package_pages in pages_of.items():
         for page in package_pages:
             if page.kind != "class" or page.obj is None:
                 continue
-            section = inherited_section(page.obj, package, pages)
+            section, entries = inherited_members(page.obj, package, pages)
             if section:
                 page.markdown = f"{page.markdown.rstrip()}\n\n{section}\n"
+                for name, entry in entries.items():
+                    inherited.setdefault(f"{page.qualname}.{name}", entry)
+    return inherited
 
 
 # --- main -------------------------------------------------------------------
@@ -635,7 +659,7 @@ def main() -> int:
 
     # Index of every documented symbol, then the links between pages through it
     index, links = symbol_index(pages_of)
-    add_inherited_members(pages_of)
+    inherited = add_inherited_members(pages_of)
 
     def canonicalize(path: str) -> str:
         try:
@@ -682,6 +706,7 @@ def main() -> int:
     if any(module.section == "vease" for module in modules):
         write_json(VEASE_DIR / "sidebar.json", [{"text": "Python client", "link": "/reference/vease/client"}])
     write_json(INDEX_FILE, dict(sorted(index.items())))
+    write_json(INHERITED_FILE, {name: entry for name, entry in sorted(inherited.items()) if name not in index})
     log.info(
         "wrote %d pages (%d kB) and %d symbols in %.1fs",
         count,

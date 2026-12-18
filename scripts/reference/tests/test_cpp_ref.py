@@ -1497,3 +1497,60 @@ def test_template_bindings_and_bound_bases():
     assert cpp_ref.bind_base("Tuple< Ts... >", {"Ts": ["A", "B"]}) == ["Tuple< A, B >"]
     assert cpp_ref.bind_base("Inspectors...", {}) == ["Inspectors..."]
 
+
+
+def test_the_inherited_members_are_indexed_by_their_name_on_the_class():
+    built = [
+        cpp_ref.Package(
+            module("core"),
+            "1.0.0",
+            [
+                class_xml("geode::Inner", members=[("inner", "method", "")], template=["dimension"]),
+                class_xml(
+                    "geode::Corners",
+                    [("geode::Inner< dimension >", "classgeode_1_1Inner")],
+                    [("nb_corners", "method", "Number of corners.")],
+                    template=["dimension"],
+                ),
+                class_xml("geode::BRep", [("geode::Corners< 3 >", "classgeode_1_1Corners")], [("own", "method", "")]),
+            ],
+            [],
+        )
+    ]
+    pages_of = {package.module.name: cpp_ref.render_package(package)[0] for package in built}
+    inherited = cpp_ref.add_inherited_members(built, pages_of)
+    assert inherited["geode::BRep::nb_corners"] == {
+        "name": "nb_corners",
+        "kind": "function",
+        "package": "core",
+        "link": "/reference/cpp/core/Corners#geode.Corners.nb_corners",
+        "inherited_from": "geode::Corners",
+    }
+    # Through the bases of the base, to the page that declares it
+    assert inherited["geode::BRep::inner"]["inherited_from"] == "geode::Inner"
+    assert inherited["geode::Corners::inner"]["link"] == "/reference/cpp/core/Inner#geode.Inner.inner"
+    # The members the class declares are its own
+    assert "geode::BRep::own" not in inherited
+
+
+def test_an_ambiguous_inherited_member_is_not_indexed():
+    built = [
+        cpp_ref.Package(
+            module("core"),
+            "1.0.0",
+            [
+                class_xml("geode::Coordinates", members=[("value", "method", "")], template=["dimension"]),
+                class_xml(
+                    "geode::Mixed",
+                    [
+                        ("geode::Coordinates< 2 >", "classgeode_1_1Coordinates"),
+                        ("geode::Coordinates< 3 >", "classgeode_1_1Coordinates"),
+                    ],
+                    [("own", "method", "")],
+                ),
+            ],
+            [],
+        )
+    ]
+    pages_of = {package.module.name: cpp_ref.render_package(package)[0] for package in built}
+    assert "geode::Mixed::value" not in cpp_ref.add_inherited_members(built, pages_of)

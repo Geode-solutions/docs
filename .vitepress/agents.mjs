@@ -8,7 +8,11 @@
 //   that use it, and its lists of pages by language;
 // - /llms/<package>/<language>.txt: every page of a package in a language (cpp, python,
 //   http), with its description;
-// - /symbols.json: qualified C++ and Python name -> language, kind, package and page URL.
+// - /symbols.json: qualified C++ and Python name -> language, kind, package and page URL;
+// - /symbols-inherited.json: the members each class gets from its bases, by their name on
+//   the class (geode::BRep::nb_corners) -> the same, the URL of the member on the page of
+//   the base, and that base (inherited_from). A file of its own: it is several times the
+//   size of symbols.json.
 //
 // The site build needs the generated reference (`npm run reference`): hand-written pages link
 // to generated ones. This module still runs without the reference pages and indexes: the
@@ -20,6 +24,9 @@ import path from "node:path";
 const CACHE_DIR = ".reference-cache";
 const CPP_INDEX = "cpp-index.json";
 const PYTHON_INDEX = "python-index.json";
+const CPP_INHERITED = "cpp-inherited.json";
+const PYTHON_INHERITED = "python-inherited.json";
+export const INHERITED_SYMBOLS = "symbols-inherited.json";
 const VERSIONS_LOCK = "versions.lock.json";
 const DESCRIPTION_LENGTH = 200;
 
@@ -215,15 +222,25 @@ export function scopeOf(qualname, language) {
   return last < 0 ? "" : qualname.slice(0, last);
 }
 
+// A symbol file of the site, one symbol per line, for the programs that read it line by
+// line (grep): {description, versions, [inherited,] symbols}
+function writeSymbolFile(file, head, symbols) {
+  const sorted = Object.entries(symbols).sort(([a], [b]) => (a < b ? -1 : 1));
+  const symbolLines = sorted.map(([name, value]) => `${JSON.stringify(name)}:${JSON.stringify(value)}`);
+  fs.writeFileSync(file, `${JSON.stringify(head).slice(0, -1)},\n"symbols":{\n${symbolLines.join(",\n")}\n}}\n`);
+}
+
 // The symbols of the indexes that are not class members (methods, attributes...): classes,
 // nested classes included, free functions, constants and type aliases. A member is on the
-// page of its class, under the anchor <class anchor>.<member>.
+// page of its class, under the anchor <class anchor>.<member>. The members a class
+// inherits go to symbols-inherited.json, by their name on the class, each with the URL of
+// its declaration on the page of its base. Returns the number of symbols of each file.
 function writeSymbols(root, outDir, pages, versions) {
   const sources = [
     ["cpp", readJson(path.join(root, CACHE_DIR, CPP_INDEX))],
     ["python", readJson(path.join(root, CACHE_DIR, PYTHON_INDEX))],
   ];
-  if (!sources.some(([, index]) => index)) return 0;
+  if (!sources.some(([, index]) => index)) return { symbolCount: 0, inheritedCount: 0 };
   const symbols = {};
   for (const [language, index] of sources) {
     for (const [qualname, symbol] of Object.entries(index || {})) {
@@ -239,26 +256,57 @@ function writeSymbols(root, outDir, pages, versions) {
       };
     }
   }
-  const sorted = Object.fromEntries(Object.entries(symbols).sort(([a], [b]) => (a < b ? -1 : 1)));
-  const document = {
+  const inherited = {};
+  for (const [language, index, file] of [
+    ["cpp", sources[0][1], CPP_INHERITED],
+    ["python", sources[1][1], PYTHON_INHERITED],
+  ]) {
+    for (const [qualname, symbol] of Object.entries(readJson(path.join(root, CACHE_DIR, file)) || {})) {
+      // The class and the base both have a page in this build
+      const owner = index?.[scopeOf(qualname, language)];
+      if (!owner || !pages.has(pageOfLink(owner.link)) || !pages.has(pageOfLink(symbol.link))) continue;
+      inherited[qualname] = {
+        language,
+        kind: symbol.kind,
+        package: symbol.package,
+        url: symbol.link,
+        inherited_from: symbol.inherited_from,
+      };
+    }
+  }
+  const inheritedCount = Object.keys(inherited).length;
+  const head = {
     description:
       "Qualified C++ (geode::...) and Python (opengeode...., vease....) names of the Geode-solutions " +
       "reference: classes, free functions, constants and type aliases, with their language, kind, " +
-      "package and page URL (with the anchor of the symbol). The members of a class are on its page. " +
+      "package and page URL (with the anchor of the symbol). The members of a class are on its page" +
+      (inheritedCount
+        ? `; those it inherits from its bases are also in /${INHERITED_SYMBOLS}, by their name on ` +
+          "the class (geode::BRep::nb_corners). "
+        : ". ") +
       "Add .md to the path of a URL, before its #anchor, for the Markdown source of the page.",
     versions,
-    symbols: sorted,
+    ...(inheritedCount ? { inherited: `/${INHERITED_SYMBOLS}` } : {}),
   };
-  // One symbol per line, for the programs that read it line by line (grep)
-  const symbolLines = Object.entries(sorted).map(
-    ([name, value]) => `${JSON.stringify(name)}:${JSON.stringify(value)}`,
-  );
-  const head = JSON.stringify({ description: document.description, versions }).slice(0, -1);
-  fs.writeFileSync(
-    path.join(outDir, "symbols.json"),
-    `${head},\n"symbols":{\n${symbolLines.join(",\n")}\n}}\n`,
-  );
-  return Object.keys(sorted).length;
+  writeSymbolFile(path.join(outDir, "symbols.json"), head, symbols);
+  if (inheritedCount) {
+    writeSymbolFile(
+      path.join(outDir, INHERITED_SYMBOLS),
+      {
+        description:
+          "The members each class of the Geode-solutions reference gets from its bases, by their " +
+          "qualified name on the class (geode::BRep::nb_corners, opengeode.BRep.nb_corners): " +
+          "language, kind, package and URL of the member on the page of the base that declares " +
+          "it, and that base (inherited_from). A C++ member that several bases declare is left " +
+          "out: the class cannot name it without its base. The classes, free functions, " +
+          "constants and type aliases are in /symbols.json. Add .md to the path of a URL, " +
+          "before its #anchor, for the Markdown source of the page.",
+        versions,
+      },
+      inherited,
+    );
+  }
+  return { symbolCount: Object.keys(symbols).length, inheritedCount };
 }
 
 // The Markdown of a page with its <!--@include: path--> lines replaced by the included files, as
@@ -286,7 +334,7 @@ export async function writeAgentFiles(siteConfig) {
     info.set(page, pageInfo(source, page === "index.md" ? siteConfig.site.title : page));
   }
 
-  const symbolCount = writeSymbols(root, outDir, pageSet, versions);
+  const { symbolCount, inheritedCount } = writeSymbols(root, outDir, pageSet, versions);
 
   // Pages of each package by language, and how to install it
   const packages = new Map();
@@ -411,7 +459,11 @@ export async function writeAgentFiles(siteConfig) {
         "for the HTML page.",
       symbolCount
         ? "To find a class or function by name, use [/symbols.json](/symbols.json) " +
-          "(qualified C++ or Python name → page URL with anchor)."
+          "(qualified C++ or Python name → page URL with anchor)" +
+          (inheritedCount
+            ? `, and for a member a class inherits, [/${INHERITED_SYMBOLS}](/${INHERITED_SYMBOLS}) ` +
+              "(geode::BRep::nb_corners → the member on the page of its base)."
+            : ".")
         : "",
       packages.size
         ? "Each package has an index, `/llms/<package>.txt`, which links to the list of its pages " +
@@ -433,6 +485,12 @@ export async function writeAgentFiles(siteConfig) {
   lines.push("## Machine-readable indexes", "");
   if (symbolCount) {
     lines.push(`- [Symbol index](/symbols.json): ${symbolCount} C++ and Python symbols → page URL`);
+  }
+  if (inheritedCount) {
+    lines.push(
+      `- [Inherited members](/${INHERITED_SYMBOLS}): ${inheritedCount} members of classes, ` +
+        "by their name on the class → the member on the page of its base",
+    );
   }
   lines.push("- [Sitemap](/sitemap.xml): every HTML page");
   lines.push("");
@@ -494,6 +552,7 @@ export async function writeAgentFiles(siteConfig) {
       `${languageLists} llms/<package>/<language>.txt, ` +
       (symbolCount
         ? `symbols.json (${symbolCount} symbols)`
-        : "no symbols.json (no reference index)"),
+        : "no symbols.json (no reference index)") +
+      (inheritedCount ? `, ${INHERITED_SYMBOLS} (${inheritedCount} inherited members)` : ""),
   );
 }
