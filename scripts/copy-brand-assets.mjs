@@ -13,7 +13,7 @@ const ASSETS = {
 
 const publicDir = new URL("../public/", import.meta.url);
 
-// public/ holds only these copies, so it does not exist in a fresh clone
+// public/ is committed (it holds _redirects): this only guards against its removal
 await mkdir(publicDir, { recursive: true });
 
 await Promise.all(

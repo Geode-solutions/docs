@@ -9,6 +9,15 @@ updates:
       npm:
         patterns:
           - "*"
+  - package-ecosystem: uv
+    directory: /scripts/reference
+    target-branch: master
+    schedule:
+      interval: monthly
+    groups:
+      uv:
+        patterns:
+          - "*"
   - package-ecosystem: github-actions
     directory: /
     target-branch: master

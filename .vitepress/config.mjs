@@ -19,9 +19,10 @@ function readSidebarFragment(file) {
   return items;
 }
 
-// Sidebar items of reference/<section>: its landing page, then the fragments
-// reference/<section>/sidebar.json and reference/<section>/*/sidebar.json, by path.
-// Before generation, only the landing page.
+// Sidebar items of reference/<section>: its landing page, then the section's own fragment
+// reference/<section>/sidebar.json, then the fragments of its subfolders,
+// reference/<section>/*/sidebar.json, sorted by subfolder name. Before generation, only
+// the landing page.
 function referenceSidebar(section) {
   const dir = path.join(referenceDir, section);
   const subdirs = fs.existsSync(dir)
@@ -43,6 +44,8 @@ function referenceSidebar(section) {
 
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
+  // The README documents the repository, not the site
+  srcExclude: ["README.md"],
   vite: {
     // Pagefind indexes the built site at the end of `vitepress build`, so there is no
     // separate indexing script. The language label of code blocks is not indexed.
