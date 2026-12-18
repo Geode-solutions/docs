@@ -49,7 +49,8 @@ function referenceSidebar(section) {
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
   // The README documents the repository, not the site
-  srcExclude: ["README.md"],
+  // _partials/: Markdown included in pages (<!--@include: -->), not pages of their own
+  srcExclude: ["README.md", "**/_partials/**"],
   // sitemap.xml, which public/robots.txt points to
   sitemap: { hostname },
   // For AI agents and other programs: the Markdown source of each page, llms.txt,

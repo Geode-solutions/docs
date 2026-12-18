@@ -211,6 +211,15 @@ function writeSymbols(root, outDir, pages, versions) {
   return Object.keys(sorted).length;
 }
 
+// The Markdown of a page with its <!--@include: path--> lines replaced by the included files, as
+// VitePress renders them (paths relative to the page; no line ranges or regions)
+const INCLUDE = /<!--\s*@include:\s*(\S+?)\s*-->/gu;
+export function inlineIncludes(file) {
+  return fs
+    .readFileSync(file, "utf-8")
+    .replace(INCLUDE, (_, included) => inlineIncludes(path.resolve(path.dirname(file), included)));
+}
+
 export async function writeAgentFiles(siteConfig) {
   const { srcDir, outDir, root } = siteConfig;
   const pages = [...siteConfig.pages].sort();
@@ -220,7 +229,7 @@ export async function writeAgentFiles(siteConfig) {
   // Markdown twins, and what each page is about
   const info = new Map();
   for (const page of pages) {
-    const source = fs.readFileSync(path.join(srcDir, page), "utf-8");
+    const source = inlineIncludes(path.join(srcDir, page));
     const target = path.join(outDir, page);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, source);

@@ -10,7 +10,8 @@
 #   extra_modules: (optional) modules documented on the package page next to its exports:
 #                  the classes the package hands out without exporting them
 #
-# Adding a package is one entry here. Names missing from the Versions files are skipped.
+# Adding a package is one entry here: it also adds its row to the install table of
+# reference/index.md (scripts/install-table.mjs). Names missing from the Versions files are skipped.
 
 sections:
   open-source: Open source
