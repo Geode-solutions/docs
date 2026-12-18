@@ -82,6 +82,15 @@ jobs:
           else
             npm run reference
           fi
+      # Runs the Python code of the guides with the documented wheels, and checks their
+      # C++ names and their links against the reference just generated
+      - name: Check the code of the guides
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            uv run --project scripts/reference scripts/guides/check_guides.py --allow-missing-cpp
+          else
+            uv run --project scripts/reference scripts/guides/check_guides.py
+          fi
       - name: Build the site
         run: npm run docs:build
       # llms.txt, llms/<package>.txt and symbols.json link only to files of the site
@@ -92,6 +101,42 @@ jobs:
           name: site
           path: .vitepress/dist
           retention-days: 7
+
+  # Compiles and runs the C++ code of the guides against the released archives of the
+  # open-source modules, in the image these archives are built in
+  guides-cpp:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/geode-solutions/ubuntu:master
+    timeout-minutes: 30
+    env:
+      CC: /usr/bin/clang
+      CXX: /usr/bin/clang++
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Resolve the versions
+        run: uv run --project scripts/reference scripts/reference/versions.py
+      - name: Download the C++ packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for entry in OpenGeode:opengeode-core OpenGeode-IO:opengeode-io \
+            OpenGeode-Geosciences:opengeode-geosciences OpenGeode-Inspector:opengeode-inspector; do
+            repo=${entry%%:*}
+            version=$(jq -r --arg package "${entry#*:}" '.packages[$package]' .reference-cache/versions.lock.json)
+            archive="$repo-$version-ubuntu.tar.gz"
+            gh release download "v$version" --repo "Geode-solutions/$repo" --pattern "$archive" --dir "$RUNNER_TEMP/archives"
+            mkdir -p "$RUNNER_TEMP/packages/$repo"
+            tar -xzf "$RUNNER_TEMP/archives/$archive" -C "$RUNNER_TEMP/packages/$repo"
+          done
+      # Each prefix is the folder of an extracted archive holding its lib/cmake
+      - name: Compile and run the C++ code of the guides
+        run: |
+          prefixes=$(find "$RUNNER_TEMP/packages" -maxdepth 4 -type d -path '*/lib*/cmake' | xargs -n1 dirname | xargs -n1 dirname | sort -u)
+          echo "$prefixes"
+          uv run --project scripts/reference scripts/guides/check_guides.py --skip-python --skip-reference --compile $prefixes
 
   # Deploys the built site: the only job with the Netlify secrets, and it runs nothing
   # but the pinned Netlify CLI. Pull requests from forks get no secrets: no deploy.
