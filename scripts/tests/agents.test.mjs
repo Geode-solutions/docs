@@ -12,6 +12,7 @@ import {
   pageOfLink,
   referencedPackages,
   scopeOf,
+  sortPackageList,
   shortTitle,
   writeAgentFiles,
 } from "../../.vitepress/agents.mjs";
@@ -66,6 +67,30 @@ test("referencedPackages gives the packages whose reference a page links to", ()
   assert.deepEqual(referencedPackages("No link."), []);
 });
 
+test("sortPackageList puts the package page first, then the modules, then the classes", () => {
+  const descriptions = {
+    "reference/python/p/A.md": "Python class p.A of p 1.0: A.",
+    "reference/python/p/mesh.md": "Python API of the mesh submodule of p 1.0 (import p).",
+    "reference/python/p.md": "Python API of p 1.0 (import p).",
+    "reference/python/p/B.md": "Python class p.B of p 1.0.",
+    "reference/cpp/p/namespace-geode.md": "The C++ free functions...",
+    "reference/cpp/p/C.md": "C++ struct geode::C of p 1.0.",
+    "reference/vease/client/D.md": "Python class vease.D of vease 1.0.",
+    "reference/vease/client.md": "Python API of vease 1.0 (import vease).",
+  };
+  const sorted = sortPackageList(Object.keys(descriptions), (page) => descriptions[page]);
+  assert.deepEqual(sorted, [
+    "reference/python/p.md",
+    "reference/vease/client.md",
+    "reference/python/p/mesh.md",
+    "reference/cpp/p/namespace-geode.md",
+    "reference/python/p/A.md",
+    "reference/python/p/B.md",
+    "reference/cpp/p/C.md",
+    "reference/vease/client/D.md",
+  ]);
+});
+
 test("scopeOf gives the enclosing scope of a qualified name", () => {
   assert.equal(scopeOf("geode::BRep::Range", "cpp"), "geode::BRep");
   assert.equal(scopeOf("geode::A< geode::B >", "cpp"), "geode");
@@ -106,7 +131,10 @@ function makeSite(reference) {
     fs.writeFileSync(path.join(root, file), text);
   };
   write("index.md", "---\nlayout: home\n---\n");
-  write("guides/models.md", "# Models\n\nA [BRep](/reference/python/opengeode-core/BRep) is a model.\n");
+  write(
+    "guides/models.md",
+    "# Models\n\nA [BRep](/reference/python/opengeode-core/BRep) is a model.\n",
+  );
   write("reference/index.md", "# Reference\n\nThe reference.\n");
   write("reference/vease/index.md", '---\ndescription: "Drive Vease."\n---\n\n# Vease\n');
   const pages = ["index.md", "guides/models.md", "reference/index.md", "reference/vease/index.md"];
@@ -124,6 +152,11 @@ function makeSite(reference) {
         "#### load_brep {#opengeode.load_brep}\n",
     );
     write(
+      "reference/python/opengeode-core/model.md",
+      '---\ntitle: "OpenGeode model — Python API (opengeode-core 1.0.0)"\n' +
+        'description: "Python API of the model submodule of opengeode-core 1.0.0 (import opengeode)."\n---\n\n# OpenGeode: model\n',
+    );
+    write(
       "reference/python/opengeode-core/BRep.md",
       '---\ntitle: "BRep — Python API (opengeode-core 1.0.0)"\n' +
         'description: "Python class opengeode.BRep of opengeode-core 1.0.0: A model."\n---\n\n' +
@@ -137,6 +170,7 @@ function makeSite(reference) {
       "reference/cpp/opengeode-core/SurfaceMesh.md",
       "reference/python/opengeode-core.md",
       "reference/python/opengeode-core/BRep.md",
+      "reference/python/opengeode-core/model.md",
       "reference/vease/client.md",
     );
     const brep = "/reference/python/opengeode-core/BRep";
@@ -190,6 +224,15 @@ function makeSite(reference) {
   const sidebar = {
     "/reference/": [
       {
+        text: "Python API",
+        items: [
+          {
+            text: "Open source",
+            items: [{ text: "OpenGeode", link: "/reference/python/opengeode-core" }],
+          },
+        ],
+      },
+      {
         text: "Vease",
         items: [
           { text: "Overview", link: "/reference/vease/" },
@@ -212,7 +255,10 @@ test("with the reference: twins, llms files and symbols that all resolve", async
   const { siteConfig, outDir, read } = makeSite(true);
   await writeAgentFiles(siteConfig);
   assert.deepEqual(checkAgentFiles(outDir), []);
-  assert.equal(read("guides/models.md"), "# Models\n\nA [BRep](/reference/python/opengeode-core/BRep) is a model.\n");
+  assert.equal(
+    read("guides/models.md"),
+    "# Models\n\nA [BRep](/reference/python/opengeode-core/BRep) is a model.\n",
+  );
   const symbols = JSON.parse(read("symbols.json")).symbols;
   // Class members are on their class page, not in symbols.json
   assert.deepEqual(Object.keys(symbols), [
@@ -228,18 +274,35 @@ test("with the reference: twins, llms files and symbols that all resolve", async
   // The index of a package: install line, lists of pages by language, guides
   const core = read("llms/opengeode-core.txt");
   assert.match(core, /pip install opengeode-core==1\.0\.0/);
-  assert.match(core, /- \[C\+\+ API\]\(\/llms\/opengeode-core\/cpp\.txt\): 1 page, from \[SurfaceMesh\]/);
   assert.match(
     core,
-    /- \[Python API\]\(\/llms\/opengeode-core\/python\.txt\): 2 pages, from \[OpenGeode\]\(\/reference\/python\/opengeode-core\.md\)/,
+    /- \[C\+\+ API\]\(\/llms\/opengeode-core\/cpp\.txt\): 1 page, starting at \[SurfaceMesh\]/,
+  );
+  assert.match(
+    core,
+    /- \[Python API\]\(\/llms\/opengeode-core\/python\.txt\): 3 pages, starting at \[OpenGeode\]\(\/reference\/python\/opengeode-core\.md\)/,
   );
   assert.match(core, /## Guides\n\n- \[Models\]\(\/guides\/models\.md\)/);
   assert.doesNotMatch(core, /SurfaceMesh\.md\): geode::SurfaceMesh/);
-  // The lists of pages, by language
+  // The lists of pages, by language: the package page, the modules, then the classes,
+  // with the install line of the language only
+  const python = read("llms/opengeode-core/python.txt");
   assert.match(
-    read("llms/opengeode-core/python.txt"),
+    python,
     /- \[BRep\]\(\/reference\/python\/opengeode-core\/BRep\.md\): opengeode\.BRep: A model\./,
   );
+  const order = ["opengeode-core.md", "opengeode-core/model.md", "opengeode-core/BRep.md"];
+  const positions = order.map((page) => python.indexOf(`(/reference/python/${page})`));
+  assert.ok(
+    positions.every((position, i) => position > 0 && (i === 0 || position > positions[i - 1])),
+    positions,
+  );
+  assert.match(
+    python,
+    /> The Python API pages of opengeode-core 1\.0\.0\. Python: `pip install opengeode-core==1\.0\.0`/,
+  );
+  assert.doesNotMatch(python, /C\+\+: the public headers/);
+  assert.doesNotMatch(read("llms/opengeode-core/cpp.txt"), /pip install/);
   assert.match(
     read("llms/opengeode-core/cpp.txt"),
     /- \[SurfaceMesh\]\(\/reference\/cpp\/opengeode-core\/SurfaceMesh\.md\): geode::SurfaceMesh: A surface\./,
@@ -249,8 +312,16 @@ test("with the reference: twins, llms files and symbols that all resolve", async
   const vease = read("llms/vease.txt");
   assert.match(vease, /## Overview\n\n- \[Vease\]\(\/reference\/vease\/index\.md\): Drive Vease\./);
   assert.match(vease, /- \[Python API\]\(\/llms\/vease\/python\.txt\): 1 page/);
-  assert.match(read("llms/vease/python.txt"), /- \[Vease Python client\]\(\/reference\/vease\/client\.md\)/);
+  assert.match(
+    read("llms/vease/python.txt"),
+    /- \[Vease Python client\]\(\/reference\/vease\/client\.md\)/,
+  );
   assert.match(read("llms.txt"), /- \[opengeode-core 1\.0\.0\]\(\/llms\/opengeode-core\.txt\)/);
+  // The package pages of the Python and C++ sections link to their language list
+  assert.match(
+    read("llms.txt"),
+    /- \[OpenGeode\]\(\/reference\/python\/opengeode-core\.md\): .*all its pages in \[\/llms\/opengeode-core\/python\.txt\]/,
+  );
 });
 
 test("without the reference: hand-written pages only, no symbols.json", async () => {
@@ -267,7 +338,10 @@ test("checkAgentFiles reports dead links, missing pages and missing anchors", as
   const { siteConfig, outDir } = makeSite(true);
   await writeAgentFiles(siteConfig);
   fs.appendFileSync(path.join(outDir, "llms.txt"), "\n- [Gone](/reference/gone.md)\n");
-  fs.appendFileSync(path.join(outDir, "llms/opengeode-core/python.txt"), "\n- [Gone](/reference/python/gone.md)\n");
+  fs.appendFileSync(
+    path.join(outDir, "llms/opengeode-core/python.txt"),
+    "\n- [Gone](/reference/python/gone.md)\n",
+  );
   fs.writeFileSync(
     path.join(outDir, "symbols.json"),
     JSON.stringify({

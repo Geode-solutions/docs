@@ -156,6 +156,23 @@ export function referencedPackages(markdown) {
   return [...names].sort();
 }
 
+const CLASS_DESCRIPTION = /^(?:C\+\+ (?:class|struct|union)|Python class) /;
+
+// The pages of a package list: its package page (reference/<cpp|python>/<package>.md, the
+// Vease client), then the other pages (modules, namespaces, routes), then the class pages,
+// each part in the order given
+export function sortPackageList(list, descriptionOf) {
+  const rank = (page) => {
+    if (/^reference\/(cpp|python)\/[^/]+\.md$/.test(page) || page === "reference/vease/client.md")
+      return 0;
+    return CLASS_DESCRIPTION.test(descriptionOf(page) || "") ? 2 : 1;
+  };
+  return list
+    .map((page, position) => [rank(page), position, page])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .map(([, , page]) => page);
+}
+
 // --- writers --------------------------------------------------------------------------
 
 const markdownUrl = (page) => `/${page}`;
@@ -277,7 +294,10 @@ export async function writeAgentFiles(siteConfig) {
     const name = packageOf(page);
     if (!name) continue;
     if (!packages.has(name)) {
-      packages.set(name, { lists: Object.fromEntries(LANGUAGES.map(([key]) => [key, []])), install: null });
+      packages.set(name, {
+        lists: Object.fromEntries(LANGUAGES.map(([key]) => [key, []])),
+        install: null,
+      });
     }
     const found = packages.get(name);
     const language = languageOf(page);
@@ -302,29 +322,41 @@ export async function writeAgentFiles(siteConfig) {
 
   const llmsDir = path.join(outDir, "llms");
   if (packages.size) fs.mkdirSync(llmsDir, { recursive: true });
-  const symbolsNote = symbolCount ? " Symbols of every package: [/symbols.json](/symbols.json)." : "";
+  const symbolsNote = symbolCount
+    ? " Symbols of every package: [/symbols.json](/symbols.json)."
+    : "";
   for (const [name, found] of packages) {
     const version = versions[name] || found.install?.version || "";
     const release = version ? `${name} ${version}` : name;
     const title = packageTitle(name);
-    const summary = [];
-    if (found.install) {
-      summary.push(
-        `Python: \`pip install ${found.install.pip}==${found.install.version}\`, then \`import ${found.install.importName}\`.`,
-      );
-    }
-    if (found.lists.cpp.length) summary.push(`C++: the public headers of ${release}.`);
-    const quote = `> The reference pages of ${release}. ${summary.join(" ")}`.trim();
+    // How to get the package in each language
+    const install = {
+      python: found.install
+        ? `Python: \`pip install ${found.install.pip}==${found.install.version}\`, then \`import ${found.install.importName}\`.`
+        : "",
+      cpp: found.lists.cpp.length ? `C++: the public headers of ${release}.` : "",
+      http: "",
+    };
+    const summary = Object.values(install).filter(Boolean).join(" ");
+    const quote = `> The reference pages of ${release}. ${summary}`.trim();
 
-    // One list of pages per language, llms/<package>/<language>.txt
+    // One list of pages per language, llms/<package>/<language>.txt: the package page,
+    // then the module, namespace or route pages, then the class pages
     const index = [];
     for (const [language, languageTitle] of LANGUAGES) {
-      const list = found.lists[language];
+      const list = sortPackageList(found.lists[language], (page) => info.get(page).description);
       if (!list.length) continue;
-      const lines = [`# ${title} ${languageTitle} (${release})`, "", quote, ""];
-      lines.push("Each link is the Markdown source of a page: drop `.md` for its HTML." + symbolsNote, "");
+      const languageQuote =
+        `> The ${languageTitle} pages of ${release}. ${install[language]}`.trim();
+      const lines = [`# ${title} ${languageTitle} (${release})`, "", languageQuote, ""];
+      lines.push(
+        "Each link is the Markdown source of a page: drop `.md` for its HTML." + symbolsNote,
+        "",
+      );
       for (const page of list) {
-        lines.push(entry(info.get(page), page, packageEntryDescription(info.get(page).description)));
+        lines.push(
+          entry(info.get(page), page, packageEntryDescription(info.get(page).description)),
+        );
       }
       lines.push("");
       fs.mkdirSync(path.join(llmsDir, name), { recursive: true });
@@ -332,7 +364,7 @@ export async function writeAgentFiles(siteConfig) {
       const start = list[0];
       index.push(
         `- [${languageTitle}](/llms/${name}/${language}.txt): ${list.length} page${list.length > 1 ? "s" : ""}, ` +
-          `from [${shortTitle(info.get(start).title)}](${markdownUrl(start)})`,
+          `starting at [${shortTitle(info.get(start).title)}](${markdownUrl(start)})`,
       );
     }
 
@@ -346,7 +378,12 @@ export async function writeAgentFiles(siteConfig) {
     );
     // The Vease overview is hand-written: no language list holds it
     if (name === "vease" && pageSet.has("reference/vease/index.md")) {
-      lines.push("## Overview", "", entry(info.get("reference/vease/index.md"), "reference/vease/index.md"), "");
+      lines.push(
+        "## Overview",
+        "",
+        entry(info.get("reference/vease/index.md"), "reference/vease/index.md"),
+        "",
+      );
     }
     lines.push("## Reference", "", ...index, "");
     const guides = guidesOf.get(name) || [];
@@ -413,7 +450,8 @@ export async function writeAgentFiles(siteConfig) {
       let line = entry(pageInfo, page);
       if (name && name !== "vease" && /^reference\/(cpp|python)\/[^/]+\.md$/.test(page)) {
         const version = versions[name] ? ` ${versions[name]}` : "";
-        line = `- [${shortTitle(pageInfo.title)}](${markdownUrl(page)}): ${name}${version}${groupNote}, index of its pages in [/llms/${name}.txt](/llms/${name}.txt)`;
+        const list = `/llms/${name}/${languageOf(page)}.txt`;
+        line = `- [${shortTitle(pageInfo.title)}](${markdownUrl(page)}): ${name}${version}${groupNote}, all its pages in [${list}](${list})`;
       }
       items.push(line);
     }
@@ -447,8 +485,13 @@ export async function writeAgentFiles(siteConfig) {
   );
   fs.writeFileSync(path.join(outDir, "llms.txt"), lines.join("\n"));
 
+  const languageLists = [...packages.values()].reduce(
+    (count, found) => count + Object.values(found.lists).filter((list) => list.length).length,
+    0,
+  );
   console.log(
     `✓ agent files: ${pages.length} Markdown pages, llms.txt, ${packages.size} llms/<package>.txt, ` +
+      `${languageLists} llms/<package>/<language>.txt, ` +
       (symbolCount
         ? `symbols.json (${symbolCount} symbols)`
         : "no symbols.json (no reference index)"),
