@@ -1,0 +1,422 @@
+"""Generate the Python API reference from the released wheels.
+
+    uv run --project scripts/reference scripts/reference/python_ref.py
+
+1. Resolve the versions of the modules.yml packages from the Versions files, and write
+   .reference-cache/versions.lock.json.
+2. Install those exact versions into the venv .reference-cache/py.
+3. Load each package statically with griffe, from its .pyi stubs and .py files: the
+   compiled modules are never imported (a commercial one may need a license to import).
+4. Write one page per package, reference/python/<package>.md (Vease: reference/vease/
+   client.md), the sidebar fragments, and the symbol index
+   .reference-cache/python-index.json, which the C++ reference uses for cross-links.
+
+A package re-exports its compiled modules (`opengeode_py_mesh`...) in its __init__: the
+page lists the symbols the package exposes, under their public names (opengeode.X), and
+there is no page for the compiled modules. A page larger than SPLIT_BYTES is split into
+one page per submodule (mesh, model...), under reference/python/<package>/; the
+overview keeps the module docstring and the symbols of the package itself.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import griffe
+
+import render
+import versions
+from versions import CACHE_DIR, ROOT, Module
+
+PYTHON = "3.14"
+VENV_DIR = CACHE_DIR / "py"
+INDEX_FILE = CACHE_DIR / "python-index.json"
+REFERENCE_DIR = ROOT / "reference"
+PYTHON_DIR = REFERENCE_DIR / "python"
+VEASE_DIR = REFERENCE_DIR / "vease"
+# Signatures are highlighted fences: the built page weighs about 4 times its Markdown, and
+# a 250 kB page builds to about 1 MB of HTML (plus as much JavaScript).
+SPLIT_BYTES = 250_000
+
+log = logging.getLogger("reference.python")
+
+
+@dataclass
+class Symbol:
+    """A documented symbol of a package: its public name and its griffe object(s)."""
+
+    qualname: str
+    name: str
+    obj: object | None
+    overloads: list = field(default_factory=list)
+    section: str = ""  # page section: "" for the package exports, else the extra module
+    group: str = ""  # submodule, the page of the symbol when the package page is split
+
+    @property
+    def kind(self) -> str:
+        if self.overloads or isinstance(self.obj, griffe.Function):
+            return "function"
+        if isinstance(self.obj, griffe.Class):
+            return "class"
+        return "attribute"
+
+
+@dataclass
+class Page:
+    """A generated page: where it goes, its link, and its Markdown."""
+
+    path: Path
+    link: str
+    markdown: str
+    entries: list[dict]
+
+
+# --- install ----------------------------------------------------------------
+
+
+def uv() -> str:
+    """The uv executable: the one running this script, else the one on PATH."""
+    found = os.environ.get("UV") or shutil.which("uv")
+    if not found:
+        raise RuntimeError("uv not found: run this script with `uv run`")
+    return found
+
+
+def install(resolved: dict[str, str]) -> Path:
+    """Install the pinned packages into the venv; return its site-packages."""
+    if not (VENV_DIR / "pyvenv.cfg").exists():
+        subprocess.run([uv(), "venv", "--quiet", "--python", PYTHON, str(VENV_DIR)], check=True)
+    requirements = [f"{name}=={version}" for name, version in resolved.items()]
+    subprocess.run(
+        [uv(), "pip", "install", "--quiet", "--python", str(VENV_DIR / "bin" / "python"), *requirements],
+        check=True,
+    )
+    (site_packages,) = VENV_DIR.glob("lib/python*/site-packages")
+    return site_packages
+
+
+def check_import_name(module: Module, version: str, site_packages: Path) -> None:
+    """Check modules.yml's import name against the top_level.txt of the wheel."""
+    dist = site_packages / f"{module.name.replace('-', '_')}-{version}.dist-info"
+    top_level = dist / "top_level.txt"
+    if top_level.exists():
+        names = top_level.read_text().split()
+    else:
+        names = sorted({line.split("/")[0] for line in (dist / "RECORD").read_text().splitlines()})
+    if module.import_name not in names:
+        raise ValueError(f"{module.name}: import name {module.import_name!r} not in {names} (modules.yml)")
+
+
+# --- collect ----------------------------------------------------------------
+
+
+def group_of(path: str, import_name: str) -> str:
+    """The submodule of a symbol path, compiled modules named as their package module:
+    opengeode.opengeode_py_mesh.X -> mesh, opengeode.basic.load -> basic, opengeode.X -> ''."""
+    module = path.rsplit(".", 1)[0]
+    if module == import_name or not module.startswith(import_name + "."):
+        return ""
+    submodule = module[len(import_name) + 1 :].split(".")[0]
+    return submodule.removeprefix(f"{import_name}_py_")
+
+
+def _overloads_of(loader: griffe.GriffeLoader, path: str) -> list:
+    """The overloads of a function that has no implementation (only @overload stubs)."""
+    if "." not in path:
+        return []
+    parent_path, name = path.rsplit(".", 1)
+    try:
+        parent = loader.modules_collection.get_member(parent_path)
+    except (KeyError, ValueError):
+        return []
+    return list(getattr(parent, "overloads", {}).get(name) or [])
+
+
+def _final(loader: griffe.GriffeLoader, member: object) -> tuple[object | None, list]:
+    """The object behind a member, following re-exports, and its overloads."""
+    if member.is_alias:
+        try:
+            member = member.final_target
+        except (griffe.AliasResolutionError, griffe.CyclicAliasError):
+            path = member.target_path
+            while True:  # follow the chain of aliases by hand to the overloads
+                overloads = _overloads_of(loader, path)
+                if overloads:
+                    return None, overloads
+                try:
+                    target = loader.modules_collection.get_member(path)
+                except (KeyError, ValueError):
+                    return None, []
+                if not target.is_alias:
+                    return target, []
+                path = target.target_path
+    overloads = list(member.overloads or []) if isinstance(member, griffe.Function) else []
+    return member, overloads
+
+
+def collect(loader: griffe.GriffeLoader, package: griffe.Module, module: Module) -> list[Symbol]:
+    """The symbols a package exposes: its __all__ (else its public names), re-exports
+    resolved to their definition, modules and duplicates left out; then the symbols of
+    its extra modules."""
+    import_name = module.import_name
+    names = list(package.exports) if package.exports is not None else list(package.members)
+    names += [name for name, overloads in package.overloads.items() if overloads and name not in names]
+    symbols, seen = [], set()
+    for name in names:
+        if name.startswith("_") and package.exports is None:
+            continue
+        member = package.members.get(name)
+        if member is None:
+            obj, overloads = None, list(package.overloads.get(name) or [])
+        else:
+            obj, overloads = _final(loader, member)
+        if obj is None and not overloads:
+            log.warning("%s.%s: cannot be resolved statically, skipped", import_name, name)
+            continue
+        if isinstance(obj, griffe.Module):
+            continue
+        path = obj.path if obj is not None else overloads[0].path
+        if path in seen:
+            continue
+        seen.add(path)
+        symbols.append(
+            Symbol(
+                qualname=f"{import_name}.{name}",
+                name=name,
+                obj=obj,
+                overloads=overloads,
+                group=group_of(path, import_name),
+            )
+        )
+    for extra in module.extra_modules:
+        symbols += collect_module_tree(loader.modules_collection.get_member(extra), seen)
+    return symbols
+
+
+def collect_module_tree(module: griffe.Module, seen: set[str]) -> list[Symbol]:
+    """The public classes and functions defined in a module and its public submodules."""
+    symbols = []
+    for name, member in module.members.items():
+        if name.startswith("_") or member.is_alias:
+            continue
+        if isinstance(member, griffe.Module):
+            symbols += collect_module_tree(member, seen)
+        elif isinstance(member, (griffe.Class, griffe.Function)) and member.path not in seen:
+            seen.add(member.path)
+            symbols.append(Symbol(qualname=member.path, name=name, obj=member, section=module.path))
+    return symbols
+
+
+# --- render -----------------------------------------------------------------
+
+SYMBOL_SECTIONS = (("class", "Classes"), ("function", "Functions"), ("attribute", "Constants"))
+
+
+def render_symbols(symbols: list[Symbol], entries: list[dict], level: int) -> list[str]:
+    """The Markdown of symbols, by kind (classes, functions, constants), sorted by name."""
+    parts = []
+    for kind, title in SYMBOL_SECTIONS:
+        of_kind = sorted((s for s in symbols if s.kind == kind), key=lambda s: s.name.lower())
+        if not of_kind:
+            continue
+        parts.append(f"{'#' * (level - 1)} {title}")
+        for symbol in of_kind:
+            if kind == "class":
+                parts.append(render.render_class(symbol.obj, symbol.qualname, entries, level))
+            elif kind == "function":
+                functions = symbol.overloads or [symbol.obj]
+                extra = ""
+                if symbol.overloads and symbol.obj is not None and symbol.obj.docstring:
+                    extra = render.docstring_to_markdown(symbol.obj.docstring.value)
+                parts.append(
+                    render.render_function(
+                        symbol.name, functions, symbol.qualname, entries, level, extra_docstring=extra
+                    )
+                )
+            else:
+                parts.append(
+                    render.render_attribute(symbol.obj, symbol.qualname, entries, level, kind="attribute")
+                )
+    return parts
+
+
+def page_header(title: str, module: Module, version: str, subtitle: str = "") -> str:
+    heading = f"# {title}" + (f": {subtitle}" if subtitle else "")
+    return (
+        f"{heading}\n\n"
+        f"Generated from {module.name} {version}: "
+        f"`pip install {module.name}=={version}`, then `import {module.import_name}`."
+    )
+
+
+def render_package(
+    module: Module, version: str, package: griffe.Module, symbols: list[Symbol], path: Path, link: str
+) -> list[Page]:
+    """The page of a package, or its overview and one page per submodule when too large."""
+    docstring = package.docstring.value if package.docstring else ""
+    overview = [page_header(module.title, module, version)]
+    if docstring.strip():
+        overview.append(render.docstring_to_markdown(docstring, heading_level=2))
+
+    entries: list[dict] = []
+    own = [s for s in symbols if not s.section]
+    body = render_symbols(own, entries, level=3)
+    for section in sorted({s.section for s in symbols if s.section}):
+        body.append(f"## `{section}`")
+        body += render_symbols([s for s in symbols if s.section == section], entries, level=4)
+    markdown = "\n\n".join(overview + body) + "\n"
+    if len(markdown.encode()) <= SPLIT_BYTES:
+        return [Page(path, link, markdown, entries)]
+
+    if any(s.section for s in symbols):
+        raise NotImplementedError(f"{module.name}: splitting a page with extra modules")
+    log.info("%s: %d kB, split into one page per submodule", module.name, len(markdown) // 1000)
+    pages, contents = [], ["## Submodules"]
+    for group in sorted({s.group for s in own if s.group}):
+        in_group = [s for s in own if s.group == group]
+        sub_link, sub_entries = f"{link}/{group}", []
+        sub_markdown = "\n\n".join(
+            [page_header(module.title, module, version, group), *render_symbols(in_group, sub_entries, 3)]
+        )
+        pages.append(Page(path.with_suffix("") / f"{group}.md", sub_link, sub_markdown + "\n", sub_entries))
+        counts = ", ".join(
+            f"{sum(s.kind == kind for s in in_group)} {title.lower()}"
+            for kind, title in SYMBOL_SECTIONS
+            if any(s.kind == kind for s in in_group)
+        )
+        contents.append(f"- [{group}]({sub_link}): {counts}")
+    # The symbols of the package itself stay on the overview
+    overview_entries: list[dict] = []
+    top_level = render_symbols([s for s in own if not s.group], overview_entries, level=3)
+    overview_markdown = "\n\n".join([*overview, "\n".join(contents), *top_level]) + "\n"
+    return [Page(path, link, overview_markdown, overview_entries), *pages]
+
+
+# --- main -------------------------------------------------------------------
+
+
+def clean_outputs() -> None:
+    """Remove the pages of a previous run; keep the committed landing pages and the
+    Vease routes (another generator writes them)."""
+    for child in PYTHON_DIR.glob("*"):
+        if child.name == "index.md":
+            continue
+        shutil.rmtree(child) if child.is_dir() else child.unlink()
+    for name in ("client.md", "sidebar.json"):
+        (VEASE_DIR / name).unlink(missing_ok=True)
+
+
+def write_json(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def sidebar_item(module: Module, pages: list[Page]) -> dict:
+    item: dict = {"text": module.title, "link": pages[0].link}
+    if len(pages) > 1:
+        item["collapsed"] = True
+        item["items"] = [{"text": page.path.stem, "link": page.link} for page in pages[1:]]
+    return item
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    start = time.monotonic()
+    modules = versions.load_modules()
+    resolved = versions.update_lock(modules)
+    modules = [module for module in modules if module.name in resolved]
+    site_packages = install(resolved)
+    log.info("installed %d packages in %.1fs", len(resolved), time.monotonic() - start)
+
+    loader = griffe.GriffeLoader(search_paths=[site_packages], allow_inspection=False)
+    packages = {}
+    for module in modules:
+        check_import_name(module, resolved[module.name], site_packages)
+        packages[module.name] = loader.load(module.import_name)
+        for extra in module.extra_modules:
+            loader.load(extra)
+    loader.resolve_aliases(implicit=True, external=None)
+
+    clean_outputs()
+    pages_of: dict[str, list[Page]] = {}
+    for module in modules:
+        symbols = collect(loader, packages[module.name], module)
+        if module.section == "vease":
+            path, link = VEASE_DIR / "client.md", "/reference/vease/client"
+        else:
+            path, link = PYTHON_DIR / f"{module.name}.md", f"/reference/python/{module.name}"
+        pages_of[module.name] = render_package(
+            module, resolved[module.name], packages[module.name], symbols, path, link
+        )
+
+    # Index of every documented symbol, then the links between pages through it
+    index, links = {}, {}
+    for module in modules:
+        for page in pages_of[module.name]:
+            for entry in page.entries:
+                link = f"{page.link}#{render.anchor_id(entry['qualname'])}"
+                index[entry["qualname"]] = {
+                    "name": entry["name"],
+                    "kind": entry["kind"],
+                    "package": module.name,
+                    "link": link,
+                }
+                links.setdefault(entry["canonical"], link)
+
+    def canonicalize(path: str) -> str:
+        try:
+            member = loader.modules_collection.get_member(path)
+            return member.final_target.path if member.is_alias else member.path
+        except Exception:  # noqa: BLE001 - not a documented symbol: no link
+            return path
+
+    count, total = 0, 0
+    for module in modules:
+        for page in pages_of[module.name]:
+            markdown = render.resolve_links(page.markdown, links, canonicalize)
+            page.path.parent.mkdir(parents=True, exist_ok=True)
+            page.path.write_text(markdown)
+            count += 1
+            total += len(markdown.encode())
+            log.info("%s: %d kB", page.path.relative_to(ROOT), len(markdown) // 1000)
+
+    sections = versions.load_sections()
+    write_json(
+        PYTHON_DIR / "sidebar.json",
+        [
+            {
+                "text": title,
+                "collapsed": False,
+                "items": [
+                    sidebar_item(module, pages_of[module.name])
+                    for module in modules
+                    if module.section == key
+                ],
+            }
+            for key, title in sections.items()
+            if key != "vease" and any(module.section == key for module in modules)
+        ],
+    )
+    if any(module.section == "vease" for module in modules):
+        write_json(VEASE_DIR / "sidebar.json", [{"text": "Python client", "link": "/reference/vease/client"}])
+    write_json(INDEX_FILE, dict(sorted(index.items())))
+    log.info(
+        "wrote %d pages (%d kB) and %d symbols in %.1fs",
+        count,
+        total // 1000,
+        len(index),
+        time.monotonic() - start,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

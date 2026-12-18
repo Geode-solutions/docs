@@ -7,7 +7,8 @@
     "docs:dev": "vitepress dev",
     "predocs:build": "node scripts/copy-brand-assets.mjs",
     "docs:build": "vitepress build",
-    "docs:preview": "vitepress preview"
+    "docs:preview": "vitepress preview",
+    "reference:python": "uv run --project scripts/reference scripts/reference/python_ref.py"
   },
   "devDependencies": {
     "@geode/style": "^1.0.0",

@@ -15,3 +15,7 @@ public/apple-touch-icon.png
 /reference/vease/*
 !/reference/vease/index.md
 /.reference-cache/
+# Python environment and caches of the reference generators
+/scripts/reference/.venv/
+__pycache__/
+.pytest_cache/
