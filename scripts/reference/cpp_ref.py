@@ -287,10 +287,18 @@ def doxyfile(
 # --- header comments --------------------------------------------------------------------
 
 _DOC_START_RE = re.compile(r"/\*[*!](?![*/])")
+_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
 _COMMENT_LINE_RE = re.compile(r"^(\s*)(\*?)( *)(.*?)\s*$")
 _EXTENDS_RE = re.compile(r"^[@\\]extends\b")
 _EXAMPLE_RE = re.compile(r"^(?:for\s+)?example\b[^.]*$", re.I)
 _COMMAND_RE = re.compile(r"^[@\\][a-z]+\b")
+_CODE_RE = re.compile(r"[;{}=()<>]|//|::")
+_CODE_WORDS = frozenset(
+    """
+    auto bool catch class const constexpr double else enum for if int namespace private
+    protected public return static struct switch template throw try typename using void while
+    """.split()
+)
 
 
 def _comment_body(line: str) -> tuple[str, int, str]:
@@ -301,6 +309,100 @@ def _comment_body(line: str) -> tuple[str, int, str]:
     return body, len(space), f"{lead}{star or '*'} "
 
 
+def _opens_doc_block(line: str) -> bool:
+    """Whether a line of code opens a documentation block that it does not close: a
+    `/**` or `/*!` outside string literals and `//` comments."""
+    code = _STRING_RE.sub('""', line)
+    found = _DOC_START_RE.search(code)
+    if found is None:
+        return False
+    comment = code.find("//")
+    if 0 <= comment < found.start():
+        return False
+    return "*/" not in code[found.end() :]
+
+
+def _first_word(body: str) -> str:
+    return body.split(maxsplit=1)[0].rstrip(":,").lower() if body else ""
+
+
+def _is_sentence(body: str) -> bool:
+    """A line of prose in an example: a capitalized sentence of four words or more,
+    without code punctuation (`CustomType is a new type with a std::string ...`)."""
+    return (
+        re.match(r"[A-Z]", body) is not None
+        and len(body.split()) >= 4
+        and re.search(r"[;{}=()]|//", body) is None
+        and _first_word(body) not in _CODE_WORDS
+    )
+
+
+def _is_code(body: str) -> bool:
+    """A line of code in an example: code punctuation, or a C++ keyword first."""
+    return _CODE_RE.search(body) is not None or _first_word(body) in _CODE_WORDS
+
+
+def _example(lines: list[str], prefix: str) -> list[str]:
+    """The lines of an example (after its `Example:` line) with its code in
+    `\\code{.cpp}` blocks: a block ends before a sentence that follows a blank line, and
+    another one starts at the next line of code."""
+    out = [f"{prefix}\\code{{.cpp}}"]
+    in_code, blanks = True, []
+    for line in lines:
+        body = _comment_body(line)[0]
+        if not body:
+            blanks.append(line)
+            continue
+        if in_code and blanks and _is_sentence(body):
+            out.append(f"{prefix}\\endcode")
+            in_code = False
+        elif not in_code and _is_code(body):
+            out += blanks
+            blanks = []
+            out.append(f"{prefix}\\code{{.cpp}}")
+            in_code = True
+        out += blanks
+        blanks = []
+        # Prose is written without its indentation, which Markdown would read as code
+        out.append(line if in_code else f"{prefix}{body}")
+    if in_code:
+        out.append(f"{prefix}\\endcode")
+    return out + blanks
+
+
+def _clean_block(lines: list[str]) -> list[str]:
+    """The lines of a documentation block after its opening line, up to its closing one;
+    see clean_doc_comments."""
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        closes = "*/" in line
+        body, indent, prefix = _comment_body(line.split("*/", 1)[0])
+        index += 1
+        if _EXTENDS_RE.match(body) and not closes:
+            continue
+        out.append(line)
+        if closes:
+            break
+        if not _EXAMPLE_RE.match(body):
+            continue
+        following = _next_text(lines, index - 1)
+        if following is None or _COMMAND_RE.match(following[0]):
+            continue  # nothing to wrap, or an example in its own \code block
+        if not body.endswith(":") and following[1] <= indent:
+            continue
+        end = index
+        while end < len(lines):
+            rest = lines[end]
+            if "*/" in rest or _COMMAND_RE.match(_comment_body(rest)[0]):
+                break
+            end += 1
+        out += _example(lines[index:end], prefix)
+        index = end
+    return out
+
+
 def clean_doc_comments(text: str) -> str:
     """The text of a header, its documentation blocks (/*! */ and /** */) made readable
     by Doxygen:
@@ -308,34 +410,25 @@ def clean_doc_comments(text: str) -> str:
     - `@extends X` lines are removed: Doxygen adds X as one more base, with the template
       parameters of X (`Corners< dimension >`), next to the real base (`Corners< 3 >`);
     - an example introduced by a line `Example:`, `For example:` or `Example of ...`
-      and written as plain lines, which Doxygen joins into one paragraph, becomes a
-      `\\code{.cpp}` block, up to the end of the comment or to the next Doxygen command.
+      and written as plain lines, which Doxygen joins into one paragraph, gets its code
+      in `\\code{.cpp}` blocks, up to the end of the comment or to the next Doxygen
+      command; a sentence after a blank line stays prose (see _example).
     """
     lines = text.split("\n")
     out: list[str] = []
-    in_doc = in_example = False
-    for index, line in enumerate(lines):
-        if not in_doc:
-            out.append(line)
-            start = _DOC_START_RE.search(line)
-            in_doc = bool(start) and "*/" not in line[start.end() :]
-            continue
-        closes = "*/" in line
-        body, indent, prefix = _comment_body(line.split("*/", 1)[0])
-        if in_example and (closes or _COMMAND_RE.match(body)):
-            out.append(f"{prefix}\\endcode")
-            in_example = False
-        if _EXTENDS_RE.match(body) and not closes:
-            continue
+    index = 0
+    while index < len(lines):
+        line = lines[index]
         out.append(line)
-        if closes:
-            in_doc = False
+        index += 1
+        if not _opens_doc_block(line):
             continue
-        if not in_example and _EXAMPLE_RE.match(body):
-            following = _next_text(lines, index)
-            if following and (body.endswith(":") or following[1] > indent):
-                out.append(f"{prefix}\\code{{.cpp}}")
-                in_example = True
+        end = index
+        while end < len(lines) and "*/" not in lines[end]:
+            end += 1
+        block = lines[index : end + 1]
+        out += _clean_block(block)
+        index = end + 1
     return "\n".join(out)
 
 

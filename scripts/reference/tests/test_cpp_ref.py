@@ -933,6 +933,19 @@ def test_plain_text_descriptions_drop_markdown():
     assert render.plain_text("word " * 100, limit=20) == "word word word word…"
 
 
+@pytest.mark.parametrize(
+    ("brief", "expected"),
+    [
+        ("This can be used to restrict which class can call methods Example:", "This can be used to restrict which class can call methods"),
+        ("Generic factory Example of use with A the base class and B, C derived classes.", "Generic factory"),
+        ("Strong typing. For example:", "Strong typing."),
+        ("An example of a mesh.", "An example of a mesh."),
+    ],
+)
+def test_descriptions_drop_the_lead_in_of_an_example(brief, expected):
+    assert render.plain_text(brief) == expected
+
+
 # --- generator artifacts ----------------------------------------------------------------
 
 BREP_BASES_XML = """\
@@ -1136,3 +1149,73 @@ def test_split_namespace_pages_say_which_headers_they_cover(monkeypatch):
         'the headers of geode/geometry/ in opengeode-core 20.8.0."'
     ) in geometry.markdown
     assert geometry.members == {"geode::polygon_area": ("function", "geode.polygon_area")}
+
+
+def test_a_sentence_after_a_blank_line_ends_the_example():
+    header = textwrap.dedent(
+        """\
+        /*!
+         * Strong typing.
+         * For example:
+         *       using CustomType = NamedType< std::string, CustomTag >;
+         *
+         *       CustomType is a new type with a std::string as underlying storage.
+         */
+        """
+    )
+    assert cpp_ref.clean_doc_comments(header) == textwrap.dedent(
+        """\
+        /*!
+         * Strong typing.
+         * For example:
+         * \\code{.cpp}
+         *       using CustomType = NamedType< std::string, CustomTag >;
+         * \\endcode
+         *
+         * CustomType is a new type with a std::string as underlying storage.
+         */
+        """
+    )
+
+
+def test_code_after_prose_in_an_example_opens_another_block():
+    header = textwrap.dedent(
+        """\
+        /*!
+         * Example:
+         *     class A
+         *     {
+         *     };
+         *
+         *     Now, B class is the only class that can call A::run
+         *     class B
+         *     {
+         *     };
+         */
+        """
+    )
+    cleaned = cpp_ref.clean_doc_comments(header)
+    assert cleaned.count("\\code{.cpp}") == 2
+    assert cleaned.count("\\endcode") == 2
+    assert (
+        " * \\endcode\n *\n * Now, B class is the only class that can call A::run\n"
+        " * \\code{.cpp}\n *     class B\n"
+    ) in cleaned
+
+
+def test_an_example_in_its_own_code_block_is_left_alone():
+    header = "/*!\n * Example:\n * @code\n * run();\n * @endcode\n */\n"
+    assert cpp_ref.clean_doc_comments(header) == header
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'const char* pattern = "/** not a comment";',
+        "int a; // /** not a documentation block",
+        "/** one line */",
+    ],
+)
+def test_only_documentation_blocks_are_cleaned(line):
+    header = f"{line}\nExample:\n    code();\n@extends Corners\n"
+    assert cpp_ref.clean_doc_comments(header) == header

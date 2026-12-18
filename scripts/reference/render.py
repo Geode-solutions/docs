@@ -81,6 +81,7 @@ def heading(level: int, text: str, anchor: str) -> str:
 DESCRIPTION_LENGTH = 200
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _TAG_RE = re.compile(r"<[^>]+>")
+_EXAMPLE_TAIL_RE = re.compile(r"\s*\b(?:[Ff]or e|E)xample\b(?: of [^.:]*)?:?\.?$")
 
 
 def plain_text(markdown: str, limit: int = DESCRIPTION_LENGTH) -> str:
@@ -95,6 +96,8 @@ def plain_text(markdown: str, limit: int = DESCRIPTION_LENGTH) -> str:
     text = _TAG_RE.sub("", text).replace("`", "").replace("**", "")
     text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!<>])", r"\1", text)
     text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+    # The lead-in of an example that follows (`... can call methods Example:`)
+    text = _EXAMPLE_TAIL_RE.sub("", text).rstrip(",;")
     if len(text) > limit:
         text = text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
     return text
