@@ -1,6 +1,12 @@
-# Native file formats
+---
+description: "The file extensions read and written by OpenGeode, OpenGeode-Geosciences, OpenGeode-IO and OpenGeode-GeosciencesIO, by object type."
+---
 
-## Using OpenGeode
+# File formats
+
+## Native file formats
+
+### Using OpenGeode
 
 
 | File format | OpenGeode object          |
@@ -22,11 +28,10 @@
 | .og_lrgd3d   | `LightRegularGrid3D`         |
 | .og_rgd2d   | `RegularGrid2D`         |
 | .og_rgd3d   | `RegularGrid3D`         |
-| .og_pts2d   | `PointSet2D`            |
 | .og_sctn    | `Section`               |
 | .og_brep    | `BRep`                 |
 
-## Using OpenGeode-Geosciences
+### Using OpenGeode-Geosciences
 
 | File format | OpenGeode object            |
 | ----------- | --------------------------- |
@@ -39,9 +44,9 @@
 | .og_stgm    | `StratigraphicModel`      |
 | .og_stgs    | `StratigraphicSection`    |
 
-# Supported file formats
+## Supported file formats
 
-## Using OpenGeode-IO
+### Using OpenGeode-IO
 
 | File format | OpenGeode object | Input | Output | Notes |
 | ----------- | ---------------- | ----- | ------ | ----- |
@@ -72,7 +77,7 @@
 | .vtu | `PolygonalSurface3D` `TriangulatedSurface3D` `PolyhedralSolid3D` `TetrahedralSolid3D` `HybridSolid3D` | ✓ | | ascii, binary and appended data (raw or base64) supported, with optional zlib compression |
 | .vtu | `PolyhedralSolid3D` `TetrahedralSolid3D` `HybridSolid3D` | | ✓ | raw binary appended data |
 
-## Using OpenGeode-GeosciencesIO
+### Using OpenGeode-GeosciencesIO
 
 | File format | OpenGeode object | Input | Output | Notes |
 | ----------- | ---------------- | ----- | ------ | ----- |
