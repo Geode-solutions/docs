@@ -291,3 +291,19 @@ def test_summary_and_table_cell():
     assert render.summary(module["Mesh"]) == "A mesh <of> *points* | cells."
     assert render.table_cell(render.summary(module["Mesh"])) == r"A mesh &lt;of&gt; \*points\* \| cells."
     assert render.summary(visit("class Bare: ...\n")["Bare"]) == ""
+
+
+def test_member_kind_and_summary():
+    source = (
+        "class A:\n"
+        "    @staticmethod\n    def s() -> None:\n        '''Static.\n\n        More.'''\n"
+        "    @classmethod\n    def c(cls) -> None: ...\n"
+        "    @property\n    def p(self) -> int: ...\n"
+        "    def m(self) -> None: ...\n"
+        "    class Inner: ...\n"
+    )
+    members = render.class_members(visit(source)["A"])
+    kinds = {name: render.member_kind(*members[name]) for name in members}
+    assert kinds == {"s": "static method", "c": "class method", "p": "property", "m": "method", "Inner": None}
+    assert render.member_summary(*members["s"]) == "Static."
+    assert render.member_summary(*members["m"]) == ""

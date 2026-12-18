@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 import python_ref
@@ -252,3 +254,132 @@ def test_the_classes_of_an_extra_module_link_to_its_section(package, tmp_path):
     assert page.path == tmp_path / "reference/vease/client/SurfaceMesh.md"
     assert 'title: "SurfaceMesh — Vease Python client (vease 4.4.0)"' in page.markdown
     assert "Module: [`pkg.res`](/reference/vease/client#pkg.res)" in page.markdown
+
+
+# --- inherited members ------------------------------------------------------
+
+OTHER_SOURCE = '''
+class Root:
+    """A root of another package."""
+
+    def root_method(self) -> None:
+        """Do the root thing.
+
+        More about it."""
+
+    @staticmethod
+    def create() -> Root:
+        """Create a root."""
+
+    @classmethod
+    def build(cls) -> Root: ...
+
+    def make(self) -> int:
+        """Make, from the root."""
+
+    def __len__(self) -> int: ...
+
+    def __eq__(self, other: object) -> bool: ...
+
+    def _private(self) -> None: ...
+'''
+
+INHERITING_SOURCE = '''
+import enum
+from other import Root
+
+class Base(Root):
+    """A base."""
+
+    @property
+    def name(self) -> str:
+        """The name | of it."""
+
+    def shared(self) -> int:
+        """Base shared."""
+
+    def make(self) -> int:
+        """Make, from the base."""
+
+class _Mixin:
+    def mixed(self) -> None: ...
+
+class Mesh(Base, _Mixin):
+    """A mesh."""
+
+    def shared(self) -> int:
+        """Own shared."""
+
+class Lonely:
+    """Nothing to inherit."""
+
+    def alone(self) -> None: ...
+
+class Kind(enum.Enum):
+    a = 1
+'''
+
+
+@pytest.fixture
+def inheriting(tmp_path):
+    """The pages of two packages, pkg deriving from a class of other, with their
+    Inherited members sections."""
+    collection = griffe.ModulesCollection()
+    modules = {}
+    for name, source in (("other", OTHER_SOURCE), ("pkg", INHERITING_SOURCE)):
+        modules[name] = griffe.visit(name, Path(f"{name}/__init__.pyi"), source, modules_collection=collection)
+        collection.set_member(name, modules[name])
+    pages_of = {}
+    for name, exported in (("other", ["Root"]), ("pkg", ["Base", "Mesh", "Lonely", "Kind"])):
+        symbols = [python_ref.Symbol(f"{name}.{e}", e, modules[name][e]) for e in exported]
+        module = Module(name, name, name.title(), "open-source")
+        path = tmp_path / f"reference/python/{name}.md"
+        pages_of[name] = python_ref.render_package(module, "1.0.0", modules[name], symbols, path, f"/reference/python/{name}")
+    python_ref.add_inherited_members(pages_of)
+    return {page.link: page.markdown for pages in pages_of.values() for page in pages}
+
+
+def inherited(markdown: str) -> str:
+    return markdown[markdown.index("## Inherited members") :]
+
+
+def test_inherited_members_by_base_nearest_first_without_overrides(inheriting):
+    section = inherited(inheriting["/reference/python/pkg/Mesh"])
+    assert section.startswith(
+        "## Inherited members {#inherited-members}\n\n"
+        "The public members `Mesh` gets from its bases, nearest base first in the method resolution order"
+    )
+    assert (
+        "### Base {#inherited-Base}\n\nFrom [`Base`](/reference/python/pkg/Base):\n\n"
+        "| Member | Kind | Description |\n| --- | --- | --- |\n"
+        "| [`make`](/reference/python/pkg/Base#pkg.Base.make) | method | Make, from the base. |\n"
+        "| [`name`](/reference/python/pkg/Base#pkg.Base.name) | property | The name \\| of it. |\n\n"
+    ) in section
+    # Mesh redefines shared; Base redefines make, which hides the make of Root
+    assert "pkg.Base.shared" not in section
+    assert "other.Root.make" not in section
+    assert section.index("### Base") < section.index("### other.Root")
+
+
+def test_inherited_members_of_a_base_of_another_package(inheriting):
+    section = inherited(inheriting["/reference/python/pkg/Mesh"])
+    root = section[section.index("### other.Root") :]
+    assert root.startswith("### other.Root {#inherited-other.Root}\n\nFrom [`other.Root`](/reference/python/other/Root):")
+    assert "| [`root_method`](/reference/python/other/Root#other.Root.root_method) | method | Do the root thing. |" in root
+    assert "| [`create`](/reference/python/other/Root#other.Root.create) | static method | Create a root. |" in root
+    assert "| [`build`](/reference/python/other/Root#other.Root.build) | class method |  |" in root
+    # A protocol special method is inherited; the others and the private names are not
+    assert "| [`__len__`](/reference/python/other/Root#other.Root.__len__) | method |  |" in root
+    assert "__eq__" not in root and "_private" not in root
+    # Every link names an anchor of the page of the base
+    for link in re.findall(r"\]\((/reference/python/other/Root)#([^)]+)\)", root):
+        page, anchor = link
+        assert f'id="{anchor}"' in inheriting[page] or f"{{#{anchor}}}" in inheriting[page], anchor
+
+
+def test_no_inherited_members_section_without_documented_bases(inheriting):
+    # Lonely has no base; the mixin of Mesh is shown as its own members, with no group
+    assert "Inherited members" not in inheriting["/reference/python/pkg/Lonely"]
+    assert "Inherited members" not in inheriting["/reference/python/other/Root"]
+    assert "_Mixin" not in inherited(inheriting["/reference/python/pkg/Mesh"])
+    assert "### mixed {#pkg.Mesh.mixed}" in inheriting["/reference/python/pkg/Mesh"]

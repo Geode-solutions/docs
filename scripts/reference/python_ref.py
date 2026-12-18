@@ -15,7 +15,8 @@
    - one page per class, reference/python/<package>/<Class>.md (Vease: reference/vease/
      client/<Class>.md), named as the package exports it: opengeode.SurfaceMesh3D ->
      reference/python/opengeode-core/SurfaceMesh3D.md. Enumerations stay on the page of
-     their module, nested classes on the page of their class.
+     their module, nested classes on the page of their class. A class page ends with the
+     members the class inherits, by base, linked to the pages of the bases.
 
 A package re-exports its compiled modules (`opengeode_py_mesh`...) in its __init__: the
 pages list the symbols the package exposes, under their public names (opengeode.X), and
@@ -90,6 +91,7 @@ class Page:
     entries: list[dict]
     kind: str = "package"
     qualname: str = ""
+    obj: object | None = None  # the griffe class of a class page
 
 
 # --- install ----------------------------------------------------------------
@@ -448,9 +450,110 @@ def render_package(
         markdown = render_class_page(module, version, symbol, module_of[symbol.qualname], class_entries)
         page_path = path.with_suffix("") / f"{slugs[symbol.qualname]}.md"
         pages.append(
-            Page(page_path, class_links[symbol.qualname], markdown, class_entries, "class", symbol.qualname)
+            Page(
+                page_path,
+                class_links[symbol.qualname],
+                markdown,
+                class_entries,
+                "class",
+                symbol.qualname,
+                symbol.obj,
+            )
         )
     return pages
+
+
+# --- inherited members ------------------------------------------------------
+
+INHERITED_ANCHOR = "inherited-members"
+# The special methods listed with the inherited members: the protocols a class gets from
+# a base (len(x), x[i], iteration...). The others (__eq__, __init__...) are left out.
+INHERITED_DUNDERS = frozenset({"__call__", "__contains__", "__getitem__", "__iter__", "__len__"})
+
+
+@dataclass
+class ClassPage:
+    """Where a class with a page is documented."""
+
+    qualname: str
+    link: str
+    package: str
+
+
+def class_pages(pages_of: dict[str, list[Page]]) -> dict[str, ClassPage]:
+    """The classes with a page in every package, by the path of their definition (as
+    griffe resolves bases: opengeode.opengeode_py_mesh.VertexSet)."""
+    found = {}
+    for package, pages in pages_of.items():
+        for page in pages:
+            if page.kind == "class":
+                canonical = next(e["canonical"] for e in page.entries if e["qualname"] == page.qualname)
+                found[canonical] = ClassPage(page.qualname, page.link, package)
+    return found
+
+
+def _is_inherited(name: str) -> bool:
+    return not name.startswith("_") or name in INHERITED_DUNDERS
+
+
+def inherited_section(cls: griffe.Class, package: str, pages: dict[str, ClassPage]) -> str:
+    """The Inherited members section of the page of a class: one table per base with a
+    page, nearest first in the method resolution order, of the members the class gets
+    from it and does not redefine: name, linked to its anchor on the page of the base,
+    kind and summary. Empty when the class inherits nothing documented.
+
+    A base with a private name (a mixin) has its members shown as the class's own; a base
+    without a page (enum.Enum, a class of no documented package) gets no table, but its
+    members still hide the same names of farther bases, as Python resolves them."""
+    try:
+        mro = cls.mro()
+    except Exception:  # noqa: BLE001 - unresolvable bases: nothing to list
+        return ""
+    hidden = set(render.class_members(cls))
+    groups = []
+    for base in mro:
+        members = render.class_members(base)
+        found = pages.get(base.path)
+        if found is not None and not base.name.startswith("_"):
+            rows = []
+            for name in sorted(members, key=str.lower):
+                member, overloads = members[name]
+                kind = render.member_kind(member, overloads)
+                if name in hidden or not _is_inherited(name) or kind is None:
+                    continue
+                link = f"{found.link}#{render.anchor_id(f'{found.qualname}.{name}')}"
+                summary = render.table_cell(render.member_summary(member, overloads))
+                rows.append(f"| [`{name}`]({link}) | {kind} | {summary} |")
+            if rows:
+                name = base.name if found.package == package else found.qualname
+                groups.append((name, found.link, rows))
+        hidden |= set(members)
+    if not groups:
+        return ""
+    parts = [
+        render.heading(2, "Inherited members", INHERITED_ANCHOR),
+        f"The public members `{cls.name}` gets from its bases, nearest base first in the method "
+        "resolution order, without those it redefines. Their documentation is on the pages of "
+        "the bases.",
+    ]
+    for name, link, rows in groups:
+        parts.append(render.heading(3, name, f"inherited-{render.anchor_id(name)}"))
+        parts.append(f"From [`{name}`]({link}):")
+        parts.append("\n".join(["| Member | Kind | Description |", "| --- | --- | --- |", *rows]))
+    return "\n\n".join(parts)
+
+
+def add_inherited_members(pages_of: dict[str, list[Page]]) -> None:
+    """Append the Inherited members section to every class page; the bases may be
+    documented in another package."""
+    pages = class_pages(pages_of)
+    for package, package_pages in pages_of.items():
+        for page in package_pages:
+            if page.kind != "class" or page.obj is None:
+                continue
+            section = inherited_section(page.obj, package, pages)
+            if section:
+                page.markdown = f"{page.markdown.rstrip()}\n\n{section}\n"
 
 
 # --- main -------------------------------------------------------------------
@@ -540,6 +643,7 @@ def main() -> int:
 
     # Index of every documented symbol, then the links between pages through it
     index, links = symbol_index(pages_of)
+    add_inherited_members(pages_of)
 
     def canonicalize(path: str) -> str:
         try:

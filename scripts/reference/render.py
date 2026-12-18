@@ -486,7 +486,7 @@ def _mixin_bases(cls: griffe.Class) -> Iterable[griffe.Class]:
     return found
 
 
-def _class_members(cls: griffe.Class) -> dict[str, tuple[object | None, list[griffe.Function]]]:
+def class_members(cls: griffe.Class) -> dict[str, tuple[object | None, list[griffe.Function]]]:
     """Name -> (member, overloads) for the class and its private bases, own first."""
     members: dict[str, tuple[object | None, list[griffe.Function]]] = {}
     for owner in [cls, *_mixin_bases(cls)]:
@@ -534,6 +534,30 @@ def summary(cls: griffe.Class, limit: int = 160) -> str:
     return plain_text(_docstring(cls), limit)
 
 
+def member_kind(member: object | None, overloads: list[griffe.Function]) -> str | None:
+    """What a member of a class is: method, static method, class method, property or
+    attribute; None for a nested class or nothing documentable."""
+    if isinstance(member, griffe.Attribute):
+        return "property" if "property" in member.labels else "attribute"
+    function = overloads[0] if overloads else member
+    if not isinstance(function, griffe.Function):
+        return None
+    for label, kind in (("property", "property"), ("staticmethod", "static method"), ("classmethod", "class method")):
+        if label in function.labels:
+            return kind
+    return "method"
+
+
+def member_summary(member: object | None, overloads: list[griffe.Function], limit: int = 160) -> str:
+    """The first paragraph of the docstring of a member (of its first documented
+    overload), as one line of plain text."""
+    for candidate in [member, *overloads]:
+        text = plain_text(_docstring(candidate), limit) if candidate is not None else ""
+        if text:
+            return text
+    return ""
+
+
 def table_cell(text: str) -> str:
     """Plain text escaped for a cell of a Markdown table."""
     return escape_text(text).replace("|", "\\|")
@@ -568,7 +592,7 @@ def _class_member_parts(
     """The enumeration values of a class (a `Members:` line), then its members, each with
     its _member_order rank, rendered at level."""
     parts = []
-    members = _class_members(cls)
+    members = class_members(cls)
     if is_enum(cls):
         values = [
             name
