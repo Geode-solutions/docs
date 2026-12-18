@@ -325,6 +325,8 @@ def test_doxyfile_fills_every_value():
         assert setting in text
     assert "*/internal/* */detail/*" in text
     assert "*::internal::* *::detail::* *::detail *::internal" in text
+    assert "*license*" in text
+    assert "*LicenseChecker* *LicenseScope*" in text
 
 
 # --- Doxygen XML ------------------------------------------------------------------------

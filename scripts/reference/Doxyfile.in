@@ -1,6 +1,5 @@
 # Doxygen configuration of the C++ reference, one run per module. cpp_ref.py fills the
-# placeholder values and writes the result next to the module's extracted headers, in
-# .reference-cache/cpp/<package>/. Doxygen only writes XML: cpp_ref.py renders the pages.
+# placeholder values and writes the result next to the module's extracted headers. Doxygen only writes XML: cpp_ref.py renders the pages.
 
 PROJECT_NAME           = "@PROJECT_NAME@"
 OUTPUT_DIRECTORY       = "@OUTPUT_DIRECTORY@"
@@ -11,9 +10,11 @@ INPUT                  = "@INPUT@"
 RECURSIVE              = YES
 FILE_PATTERNS          = *.hpp *.h
 # internal/ and detail/ hold implementation details; bindings/ holds the pybind11 glue
-# of the Python wheels, not C++ API.
-EXCLUDE_PATTERNS       = */internal/* */detail/* */bindings/*
-EXCLUDE_SYMBOLS        = *::internal::* *::detail::* *::detail *::internal pybind11 pybind11::*
+# of the Python wheels, not C++ API. The license checking (the license headers and their
+# checker classes) is not documented.
+EXCLUDE_PATTERNS       = */internal/* */detail/* */bindings/* *license*
+EXCLUDE_SYMBOLS        = *::internal::* *::detail::* *::detail *::internal pybind11 pybind11::* \
+                         *LicenseChecker* *LicenseScope*
 INPUT_ENCODING         = UTF-8
 
 # Locations are shown as include paths (geode/mesh/core/surface_mesh.hpp): the paths
