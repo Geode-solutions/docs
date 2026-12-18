@@ -1,0 +1,94 @@
+# Notes of the format tables of reference/formats.md: what the registered readers and
+# writers do not tell (settings files, supported versions, requirements). The formats
+# themselves are listed from the packages by formats_ref.py.
+#
+#   <package name>:          as in modules.yml
+#     <extension>:           without its leading dot
+#       <type name>: <note>  for reading and writing; "*" for every type of the extension
+#       <type name>:         or a note by direction
+#         input: <note>
+#         output: <note>
+#
+# A note of a type overrides the "*" note of its extension. A format without a note has
+# none. Generating the reference fails when a note names a format the package no longer
+# registers (extension, type or direction): remove or fix the note.
+
+opengeode-io:
+  csv:
+    PointSet3D: >-
+      requires a .json settings file with the same name (keys: firstRow, headerRow, separator,
+      xColumn, yColumn, zColumn), other columns are read as attributes
+  dot:
+    "*": Graphviz graph of the mesh edges
+  gid_msh:
+    BRep: GiD mesh, requires triangulated surfaces and tetrahedral blocks, both with a material_number attribute
+  msh:
+    BRep:
+      input: >-
+        Gmsh ASCII format, v2 and v4 (partitioned entities are loaded into their parent
+        entities)
+      output: Gmsh ASCII format v4.1, requires triangulated surfaces and tetrahedral blocks
+  pnt:
+    PointSet3D: >-
+      Map3D polylines, each point is a vertex with polyline and flag attributes, plus colour
+      and mtype attributes when the file gives them
+  pvd:
+    BRepTimeSeries: ParaView collection, the attributes of each time step are read onto an existing BRep
+  triangle:
+    TriangulatedSurface2D: output three files named .node, .ele and .neigh
+  vti:
+    "*":
+      input: ascii, binary and appended data (raw or base64) supported, with optional zlib compression
+      output: raw binary appended data
+  vtm:
+    "*": raw binary appended data
+  vtp:
+    "*":
+      input: ascii, binary and appended data (raw or base64) supported, with optional zlib compression
+      output: raw binary appended data
+  vtpc:
+    "*": >-
+      VTK partitioned dataset collection: one partition per component, and a data assembly
+      of the components and collections
+  vtu:
+    "*":
+      input: ascii, binary and appended data (raw or base64) supported, with optional zlib compression
+      output: raw binary appended data
+
+opengeode-geosciencesio:
+  dat:
+    EdgedCurve3D: well path given as X Y Z coordinates
+  dem:
+    PolygonalSurface3D: USGS DEM elevation grid
+  dev:
+    EdgedCurve3D: Petrel well trace
+  fem:
+    TetrahedralSolid3D: FEFLOW format
+    BRep: FEFLOW format, requires tetrahedral blocks
+  grdecl:
+    HybridSolid3D: Eclipse corner-point grid
+  json:
+    LightRegularGrid3D: grid cells given as a grid_df array of records (x, y, z and attribute values)
+  lso:
+    StructuralModel:
+      output: requires triangulated surfaces and tetrahedral blocks
+  ml:
+    StructuralModel:
+      output: requires triangulated surfaces
+    BRep: requires triangulated surfaces
+  omf:
+    "*": Open Mining Format v1
+  tif:
+    PolygonalSurface3D: elevation raster
+    LightRegularGrid2D: GeoTIFF, each data band is read as an attribute
+  tiff:
+    PolygonalSurface3D: elevation raster
+    LightRegularGrid2D: GeoTIFF, each data band is read as an attribute
+  txt:
+    EdgedCurve3D: well path given as X Y Z coordinates
+  vtpc:
+    "*": >-
+      VTK partitioned dataset collection: one partition per component, and a data assembly
+      of the components and collections
+  xml:
+    "*": SKUA stratigraphic column

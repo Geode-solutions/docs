@@ -1,4 +1,5 @@
-"""Generate the whole reference: Python, Vease routes, C++, then the cross-links.
+"""Generate the whole reference: Python, file formats, Vease routes, C++, then the
+cross-links.
 
     uv run --project scripts/reference scripts/reference/build.py [--force]
     npm run reference [-- --force]
@@ -6,16 +7,16 @@
 1. Resolve the versions from the Versions files and write
    .reference-cache/versions.lock.json.
 2. When the lock is unchanged, the previous run completed with this lock and these
-   generators (their code, Doxyfile.in and modules.yml), and its outputs are still
-   there, the C++ pages of every package included, stop: the pages are up to date.
-   Otherwise, or with --force, run the generators in order: python_ref, vease_routes,
-   cpp_ref, crosslink.
+   generators (their code, Doxyfile.in, modules.yml and format-notes.yml), and its
+   outputs are still there, the C++ pages of every package included, stop: the pages are
+   up to date. Otherwise, or with --force, run the generators in order: python_ref,
+   formats_ref (in the venv python_ref installs), vease_routes, cpp_ref, crosslink.
 
 A generator that fails stops the run. cpp_ref fails when any C++ package cannot be
 fetched or documented (no access to a commercial release: no `gh auth login`), unless
 --allow-cpp-failure is given: the site is then built with the C++ packages that could be
 documented, none at all included, and the next run regenerates the reference. The
-individual generators still run alone (npm run reference:python...).
+individual generators still run alone (npm run reference:python, reference:formats...).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from pathlib import Path
 
 import cpp_ref
 import crosslink
+import formats_ref
 import python_ref
 import vease_routes
 import versions
@@ -38,17 +40,24 @@ LOCK_FILE = versions.LOCK_FILE
 # Written after a complete run: the lock it was made with, and a hash of the generators
 STAMP_FILE = CACHE_DIR / "reference.stamp.json"
 GENERATORS_DIR = Path(__file__).resolve().parent
-GENERATOR_FILES = ("*.py", "Doxyfile.in", "modules.yml")
+GENERATOR_FILES = ("*.py", "Doxyfile.in", "*.yml")
 # One output of each generator; all must exist to skip
 OUTPUTS = (
     python_ref.PYTHON_DIR / "sidebar.json",
     python_ref.INDEX_FILE,
+    formats_ref.OUTPUT_FILE,
     vease_routes.ROUTES_DIR / "sidebar.json",
     cpp_ref.CPP_DIR / "sidebar.json",
     cpp_ref.INDEX_FILE,
 )
 
-GENERATORS = (("python", python_ref), ("vease", vease_routes), ("cpp", cpp_ref), ("crosslink", crosslink))
+GENERATORS = (
+    ("python", python_ref),
+    ("formats", formats_ref),
+    ("vease", vease_routes),
+    ("cpp", cpp_ref),
+    ("crosslink", crosslink),
+)
 
 log = logging.getLogger("reference.build")
 
