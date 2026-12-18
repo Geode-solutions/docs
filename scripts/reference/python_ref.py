@@ -668,10 +668,15 @@ def main() -> int:
         except Exception:  # noqa: BLE001 - not a documented symbol: no link
             return path
 
+    # The types of the signatures link to the class pages only
+    class_page_links = {entry["link"] for entry in index.values() if entry["kind"] == "class"}
+    type_links = {path: link for path, link in links.items() if link in class_page_links}
     count, total, largest = 0, 0, (0, "")
     for module in modules:
         for page in pages_of[module.name]:
-            markdown = render.resolve_links(page.markdown, links, canonicalize)
+            markdown = render.resolve_links(
+                page.markdown, links, canonicalize, type_links=type_links, page_link=page.link
+            )
             page.path.parent.mkdir(parents=True, exist_ok=True)
             page.path.write_text(markdown)
             count += 1

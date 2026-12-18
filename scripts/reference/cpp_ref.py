@@ -1116,11 +1116,64 @@ class Anchors:
         return candidate
 
 
+TYPE_NAME_RE = re.compile(r"(?<![\w:])((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)")
+# Never linked as types: the names of other libraries and the keywords of a type
+FOREIGN_NAMESPACES = frozenset({"std", "absl", "bitsery", "nlohmann"})
+
+
+def member_types(member: Member, template_names: set[str] | frozenset[str] = frozenset()) -> list[tuple[str, str]]:
+    """The types a member declaration uses, as (target, text) for types_paragraph: the
+    names of its type and of the types of its parameters, looked up from its scope (a
+    target is resolved as resolve_links does). The names of other libraries (std::...)
+    and the template parameters of the member and of its class are left out; the other
+    names (keywords, numbers) resolve to no class and drop out."""
+    scope = split_qualname(member.qualname)[:-1]
+    skipped = set(template_names) | _parameter_names(member.template_params)
+    found: list[tuple[str, str]] = []
+    for text in [member.type, *(param.type for param in member.params)]:
+        text = _normalize(text or "")
+        for match in TYPE_NAME_RE.finditer(text):
+            name = match.group(1)
+            parts = name.split("::")
+            if parts[0] in FOREIGN_NAMESPACES or name in skipped:
+                continue
+            # With its template arguments, for the page of an explicit specialization
+            # (OpenGeodeRegularGridBuilder< 3 >); resolve_links falls back to the template
+            args = _following_template_args(text, match.end())
+            literal = bool(args) and re.fullmatch(r"[\d\s,]+", args) is not None
+            label = f"{parts[-1]}< {args} >" if literal else parts[-1]
+            name += f"<{re.sub(r'\s+', '', args)}>" if args else ""
+            target = name if parts[0] == "geode" or not scope else "::".join([*scope, name])
+            found.append((target, label))
+    return found
+
+
+def _following_template_args(text: str, start: int) -> str:
+    """The template arguments right after a name in text (`< 3 >` -> `3`), if any."""
+    index = start
+    while index < len(text) and text[index] == " ":
+        index += 1
+    if index >= len(text) or text[index] != "<":
+        return ""
+    depth = 0
+    for end in range(index, len(text)):
+        depth += {"<": 1, ">": -1}.get(text[end], 0)
+        if depth == 0:
+            return text[index + 1 : end].strip()
+    return ""
+
+
 def _member_sections(
-    members: list[Member], level: int, anchors: Anchors, found: dict[str, tuple[str, str]] | None = None
+    members: list[Member],
+    level: int,
+    anchors: Anchors,
+    found: dict[str, tuple[str, str]] | None = None,
+    template_names: set[str] | frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Members by name, the overloads of a name under one heading. found, when given,
-    gets the kind and the anchor of each qualified name (its first heading)."""
+    """Members by name, the overloads of a name under one heading, then the documented
+    classes their declarations use (render.types_paragraph). found, when given, gets the
+    kind and the anchor of each qualified name (its first heading). template_names: the
+    template parameters of the class, never linked."""
     by_name: dict[str, list[Member]] = {}
     for member in members:
         by_name.setdefault(member.name, []).append(member)
@@ -1131,13 +1184,20 @@ def _member_sections(
             found.setdefault(overloads[0].qualname, (overloads[0].kind, anchor))
         parts.append(render.heading(level, heading_text(name), anchor))
         texts = [_member_text(member) for member in overloads]
+        types = render.types_paragraph(
+            found for member in overloads for found in member_types(member, template_names)
+        )
         if len(set(texts)) == 1:
             parts.append(render._fence("\n\n".join(signature(member) for member in overloads), "cpp"))
+            if types:
+                parts.append(types)
             if texts[0]:
                 parts.append(texts[0])
         else:
-            for member, text in zip(overloads, texts, strict=True):
+            for index, (member, text) in enumerate(zip(overloads, texts, strict=True)):
                 parts.append(render._fence(signature(member), "cpp"))
+                if types and index == 0:
+                    parts.append(types)
                 if text:
                     parts.append(text)
     return parts
@@ -1224,7 +1284,7 @@ def render_class_page(
         members = [member for member in cls.members if member_group(member, cls.name) == group]
         if members:
             parts.append(f"## {group}")
-            parts += _member_sections(members, 3, anchors, found)
+            parts += _member_sections(members, 3, anchors, found, _parameter_names(cls.template_params))
     inner = [nested[name] for name in cls.inner_classes if name in nested]
     if inner:
         parts.append("## Nested classes")
@@ -1541,19 +1601,40 @@ def add_inherited_members(packages: list[Package], pages_of: dict[str, list[Page
     return inherited
 
 
-def resolve_links(markdown: str, links: dict[str, str]) -> str:
+def class_type_links(index: dict[str, dict], links: dict[str, str]) -> dict[str, str]:
+    """The links of the types the signatures use: the classes (links), and the aliases of
+    a class, whose index link is the page of that class (geode::Point3D -> the Point
+    page). The other aliases (geode::index_t) are no classes: not linked."""
+    type_links = dict(links)
+    for qualname, entry in index.items():
+        if entry["kind"] == "typedef" and "#" not in entry["link"]:
+            type_links.setdefault(strip_template_args(qualname), entry["link"])
+        elif entry["kind"] in CLASS_KINDS and "<" in qualname:
+            # An explicit specialization, by its arguments: geode::RegularGrid<3>
+            type_links[re.sub(r"\s+", "", qualname)] = entry["link"]
+    return type_links
+
+
+def resolve_links(
+    markdown: str, links: dict[str, str], type_links: dict[str, str] | None = None, page_link: str = ""
+) -> str:
     """Resolve the class links of a page, looking a name up in the enclosing scopes:
-    geode::foo::Base, then geode::Base."""
+    geode::foo::Base, then geode::Base. The types paragraphs link to the pages of
+    type_links (default: links), page_link, the page itself, left out."""
 
     def canonicalize(target: str) -> str:
-        parts = split_qualname(target)
-        for start in range(len(parts) - 2, -1, -1):
-            candidate = "::".join([*parts[:start], parts[-1]])
-            if candidate in links:
-                return candidate
+        # An explicit specialization (types paragraphs: geode::RegularGrid<3>), else the
+        # name without its arguments; a class first, then an alias of a class
+        for name in dict.fromkeys([target, strip_template_args(target)]):
+            parts = split_qualname(name)
+            for table in (links, type_links or {}):
+                for start in range(len(parts) - 1, -1, -1):
+                    candidate = "::".join([*parts[:start], parts[-1]])
+                    if candidate in table:
+                        return candidate
         return target
 
-    return render.resolve_links(markdown, links, canonicalize)
+    return render.resolve_links(markdown, links, canonicalize, type_links=type_links, page_link=page_link)
 
 
 # --- packages ---------------------------------------------------------------------------
@@ -1982,9 +2063,10 @@ def main(argv: list[str] | None = None) -> int:
         if entry["kind"] in CLASS_KINDS:
             links.setdefault(strip_template_args(qualname), entry["link"])
     count, total = 0, 0
+    type_links = class_type_links(index, links)
     for package in packages:
         for page in pages_of[package.module.name]:
-            markdown = resolve_links(page.markdown, links)
+            markdown = resolve_links(page.markdown, links, type_links, page.link)
             page.path.parent.mkdir(parents=True, exist_ok=True)
             page.path.write_text(markdown)
             count += 1

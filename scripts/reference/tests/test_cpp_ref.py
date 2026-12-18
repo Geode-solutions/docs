@@ -1554,3 +1554,90 @@ def test_an_ambiguous_inherited_member_is_not_indexed():
     ]
     pages_of = {package.module.name: cpp_ref.render_package(package)[0] for package in built}
     assert "geode::Mixed::value" not in cpp_ref.add_inherited_members(built, pages_of)
+
+
+def test_member_types_are_the_names_of_its_type_and_parameters_from_its_scope():
+    member = cpp_ref.Member(
+        kind="function",
+        name="boundaries",
+        qualname="geode::BRep::boundaries",
+        type="BoundaryCornerRange",
+        params=[
+            cpp_ref.Param("const Line3D &", "line"),
+            cpp_ref.Param("const std::vector< geode::Point3D > &", "points"),
+            cpp_ref.Param("index_t", "id"),
+            cpp_ref.Param("const T &", "value"),
+            cpp_ref.Param("absl::Span< const Corner< dimension > >", "corners"),
+            cpp_ref.Param("const Grid< 3 >&", "grid"),
+        ],
+        template_params=["typename T"],
+    )
+    found = cpp_ref.member_types(member, {"dimension"})
+    assert found == [
+        ("geode::BRep::BoundaryCornerRange", "BoundaryCornerRange"),
+        ("geode::BRep::const", "const"),
+        ("geode::BRep::Line3D", "Line3D"),
+        ("geode::BRep::const", "const"),
+        ("geode::Point3D", "Point3D"),
+        ("geode::BRep::index_t", "index_t"),
+        ("geode::BRep::const", "const"),
+        ("geode::BRep::const", "const"),
+        ("geode::BRep::Corner<dimension>", "Corner"),
+        ("geode::BRep::const", "const"),
+        ("geode::BRep::Grid<3>", "Grid< 3 >"),
+    ]
+
+
+def test_the_types_paragraph_links_classes_and_aliases_of_classes_only():
+    index = {
+        "geode::Line": {"kind": "class", "link": "/l/Line"},
+        "geode::Line3D": {"kind": "typedef", "link": "/l/Line"},
+        "geode::index_t": {"kind": "typedef", "link": "/l/basic#geode.index_t"},
+        "geode::BRep": {"kind": "class", "link": "/l/BRep"},
+        "geode::BRep::BoundaryCornerRange": {"kind": "class", "link": "/l/BRep-BoundaryCornerRange"},
+    }
+    links = {name: entry["link"] for name, entry in index.items() if entry["kind"] == "class"}
+    type_links = cpp_ref.class_type_links(index, links)
+    assert type_links["geode::Line3D"] == "/l/Line" and "geode::index_t" not in type_links
+    member = cpp_ref.Member(
+        kind="function",
+        name="boundaries",
+        qualname="geode::BRep::boundaries",
+        type="BoundaryCornerRange",
+        params=[cpp_ref.Param("const Line3D &", "line"), cpp_ref.Param("index_t", "id"), cpp_ref.Param("const BRep &")],
+    )
+    markdown = "\n\n".join(cpp_ref._member_sections([member], 3, cpp_ref.Anchors()))
+    resolved = cpp_ref.resolve_links(markdown, links, type_links, "/l/BRep")
+    assert "\n\nTypes: [`BoundaryCornerRange`](/l/BRep-BoundaryCornerRange), [`Line3D`](/l/Line)" in resolved
+    assert "index_t`]" not in resolved and "[`BRep`]" not in resolved
+    # Without the type links (default: the class links), the alias is not linked
+    assert "\n\nTypes: [`BoundaryCornerRange`](/l/BRep-BoundaryCornerRange)\n" in cpp_ref.resolve_links(
+        markdown + "\n", links, page_link="/l/BRep"
+    )
+
+
+def test_the_types_paragraph_links_an_explicit_specialization_to_its_page():
+    index = {
+        "geode::RegularGrid< 2 >": {"kind": "class", "link": "/l/RegularGrid-2"},
+        "geode::RegularGrid< 3 >": {"kind": "class", "link": "/l/RegularGrid-3"},
+        "geode::Corner": {"kind": "class", "link": "/l/Corner"},
+    }
+    links = {}
+    for name, entry in index.items():
+        links.setdefault(cpp_ref.strip_template_args(name), entry["link"])
+    type_links = cpp_ref.class_type_links(index, links)
+    member = cpp_ref.Member(
+        kind="typedef", name="RegularGrid3D", qualname="geode::RegularGrid3D", type="RegularGrid< 3 >"
+    )
+    other = cpp_ref.Member(
+        kind="function",
+        name="f",
+        qualname="geode::f",
+        type="void",
+        params=[cpp_ref.Param("const Corner< 3 >&", "corner")],
+    )
+    markdown = "\n\n".join(cpp_ref._member_sections([member, other], 3, cpp_ref.Anchors())) + "\n"
+    resolved = cpp_ref.resolve_links(markdown, links, type_links)
+    assert "Types: [`RegularGrid< 3 >`](/l/RegularGrid-3)\n" in resolved
+    # Without a page of its own, the specialization links to its template
+    assert "Types: [`Corner< 3 >`](/l/Corner)\n" in resolved

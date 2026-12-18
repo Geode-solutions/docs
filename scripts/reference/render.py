@@ -283,25 +283,85 @@ def link_placeholder(target: str, text: str) -> str:
     return f"{_LINK_START}{target}{_LINK_MIDDLE}{text}{_LINK_END}"
 
 
+# A paragraph of the types a signature uses: link placeholders after this mark, which
+# resolve_links turns into "Types: <links>", or drops when none is a class with a page
+_TYPES_MARK = "\ue003"
+_TYPES_RE = re.compile(f"\n\n{_TYPES_MARK}([^\n]*)")
+
+
+def types_paragraph(types: Iterable[tuple[str, str]]) -> str:
+    """The types a signature uses, (target, text) each, for the paragraph under the
+    signature: resolve_links keeps those that name a class with a page (type_links), each
+    once, the class of the page itself left out. Empty without types."""
+    placeholders = dict.fromkeys(link_placeholder(target, text) for target, text in types)
+    return _TYPES_MARK + "".join(placeholders) if placeholders else ""
+
+
+def annotation_types(annotations: Iterable[object]) -> list[tuple[str, str]]:
+    """The names annotations use, as (canonical path, name) for types_paragraph: the
+    builtins (list, int) and the names of other libraries resolve to no documented class
+    and drop out there."""
+    found = []
+    for annotation in annotations:
+        if annotation is None or isinstance(annotation, str):
+            continue
+        for node in annotation.iterate(flat=True):
+            if isinstance(node, griffe.ExprName):
+                try:
+                    found.append((node.canonical_path, node.name))
+                except Exception:  # noqa: BLE001 - an unresolvable name is no link
+                    continue
+    return found
+
+
+def _function_annotations(function: griffe.Function, *, is_method: bool) -> list[object]:
+    """The annotations of the parameters (self and cls left out) and of the return of a
+    function."""
+    parameters = [
+        parameter
+        for position, parameter in enumerate(function.parameters)
+        if not (is_method and position == 0 and parameter.name in ("self", "cls"))
+    ]
+    return [*(parameter.annotation for parameter in parameters), function.returns]
+
+
 def resolve_links(
     markdown: str,
     links: dict[str, str],
     canonicalize: Callable[[str], str] | None = None,
+    *,
+    type_links: dict[str, str] | None = None,
+    page_link: str = "",
 ) -> str:
     """Replace the link placeholders by Markdown links, or code when there is no target.
 
     links maps symbol paths to page links; canonicalize maps a path to the path the links
-    are keyed by (e.g. through griffe aliases).
+    are keyed by (e.g. through griffe aliases). The types paragraphs (types_paragraph)
+    link only the types of type_links (default: links) but page_link, the page itself.
     """
 
-    def replace(match: re.Match) -> str:
-        target, text = match.group(1), match.group(2)
-        link = links.get(target)
+    def lookup(target: str, table: dict[str, str]) -> str | None:
+        link = table.get(target)
         if link is None and canonicalize is not None:
-            link = links.get(canonicalize(target))
+            link = table.get(canonicalize(target))
+        return link
+
+    def replace(match: re.Match) -> str:
+        link = lookup(match.group(1), links)
+        text = match.group(2)
         return f"[`{text}`]({link})" if link else f"`{text}`"
 
-    return _LINK_RE.sub(replace, markdown)
+    def replace_types(match: re.Match) -> str:
+        found: dict[str, str] = {}
+        for placeholder in _LINK_RE.finditer(match.group(1)):
+            link = lookup(placeholder.group(1), links if type_links is None else type_links)
+            if link and link != page_link and link not in found:
+                found[link] = placeholder.group(2)
+        if not found:
+            return ""
+        return "\n\nTypes: " + ", ".join(f"[{code_span(text)}]({link})" for link, text in found.items())
+
+    return _LINK_RE.sub(replace, _TYPES_RE.sub(replace_types, markdown))
 
 
 def _expression_target(expression: object) -> str | None:
@@ -423,13 +483,22 @@ def render_function(
     parts = [heading(level, name, anchor_id(qualname))]
     docstrings = [_docstring(function) for function in functions]
     signatures = [format_signature(function, name, is_method=is_method) for function in functions]
+    types = types_paragraph(
+        found
+        for function in functions
+        for found in annotation_types(_function_annotations(function, is_method=is_method))
+    )
     if len(set(docstrings)) == 1:
         parts.append(_fence("\n".join(signatures), "python"))
+        if types:
+            parts.append(types)
         if docstrings[0]:
             parts.append(docstrings[0])
     else:
-        for signature, docstring in zip(signatures, docstrings, strict=True):
+        for index, (signature, docstring) in enumerate(zip(signatures, docstrings, strict=True)):
             parts.append(_fence(signature, "python"))
+            if types and index == 0:
+                parts.append(types)
             if docstring:
                 parts.append(docstring)
     if extra_docstring:
@@ -450,6 +519,9 @@ def render_attribute(
     if attribute.value is not None and "property" not in attribute.labels:
         declaration += f" = {clean_annotation(str(attribute.value))}"
     parts.append(_fence(declaration, "python"))
+    types = types_paragraph(annotation_types([attribute.annotation]))
+    if types:
+        parts.append(types)
     if "property" in attribute.labels:
         parts.append("Writable property." if "writable" in attribute.labels else "Read-only property.")
     if attribute.annotation is None and _creates_class(attribute.value, attribute):

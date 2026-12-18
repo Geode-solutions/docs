@@ -332,3 +332,43 @@ def test_inherited_section_is_the_same_in_cpp_and_python():
 def test_table_cell_of_plain_text_and_of_markdown():
     assert render.table_cell("a <b> | c\nd") == "a &lt;b&gt; \\| c d"
     assert render.table_cell("[`x | y`](/l)", markdown=True) == "[`x \\| y`](/l)"
+
+
+# --- types of the signatures -------------------------------------------------
+
+
+def test_the_types_paragraph_links_only_the_classes_with_a_page_once():
+    types = render.types_paragraph(
+        [("pkg.Mesh", "Mesh"), ("builtins.int", "int"), ("pkg.Point", "Point"), ("pkg.Mesh", "Mesh"), ("pkg.f", "f")]
+    )
+    markdown = f"### f\n\n```python\ndef f(m: Mesh) -> Point\n```\n\n{types}\n\nDoc."
+    links = {"pkg.Mesh": "/m", "pkg.Point": "/p", "pkg.f": "/x#pkg.f"}
+    type_links = {"pkg.Mesh": "/m", "pkg.Point": "/p"}
+    resolved = render.resolve_links(markdown, links, type_links=type_links)
+    assert resolved.endswith("```\n\nTypes: [`Mesh`](/m), [`Point`](/p)\n\nDoc.")
+    # The page itself is not linked; without any type left, no paragraph
+    assert "Types: [`Point`](/p)\n" in render.resolve_links(markdown, links, type_links=type_links, page_link="/m")
+    assert render.resolve_links(markdown, links, type_links={}) == (
+        "### f\n\n```python\ndef f(m: Mesh) -> Point\n```\n\nDoc."
+    )
+    assert render.types_paragraph([]) == ""
+
+
+def test_the_types_of_a_function_are_those_of_its_annotations():
+    module = visit(
+        "import other\n"
+        "class Mesh: ...\n"
+        "class Point: ...\n"
+        "def f(mesh: list[Mesh], origin: other.Base | None = None, n: int = 1) -> dict[str, Point]: ...\n"
+        "class A:\n"
+        "    def g(self, point: Point) -> A: ...\n"
+    )
+    entries = []
+    markdown = render.render_function("f", [module["f"]], "pkg.f", entries, 3)
+    links = {"pkg.Mesh": "/Mesh", "pkg.Point": "/Point", "other.Base": "/Base", "pkg.A": "/A"}
+    resolved = render.resolve_links(markdown, links, type_links=links)
+    # Builtins (list, int, dict, str) resolve to no class
+    assert "Types: [`Mesh`](/Mesh), [`Base`](/Base), [`Point`](/Point)" in resolved
+    method = render.render_function("g", [module["A"]["g"]], "pkg.A.g", entries, 4, kind="method")
+    # self is left out; the class of the page is not linked to itself
+    assert "Types: [`Point`](/Point)\n" in render.resolve_links(method, links, type_links=links, page_link="/A") + "\n"
