@@ -14,11 +14,12 @@ the versions of the lock.
    The commercial packages are not imported: they may need a license to, and register no
    file formats.
 2. Merge the notes of scripts/reference/format-notes.yml, the human knowledge (settings
-   files, supported versions, requirements). A note whose format is no longer registered
-   fails the run.
+   files, supported versions, requirements). A note whose format is no longer registered,
+   or of a package that is not in modules.yml, fails the run.
 3. Write .reference-cache/formats.md: native formats (.og_*) by package, then the other
-   formats by package. scripts/formats-table.mjs copies it, before each VitePress build,
-   into reference/_partials/formats.md, which reference/formats.md includes.
+   formats by package; a failed run removes it. scripts/formats-table.mjs copies it,
+   before each VitePress build, into reference/_partials/formats.md, which
+   reference/formats.md includes.
 """
 
 from __future__ import annotations
@@ -137,10 +138,29 @@ def parse_notes(data: object, source: str = "notes") -> Notes:
     return notes
 
 
+class UniqueKeyLoader(yaml.SafeLoader):
+    """A YAML loader that refuses a key given twice in a mapping, which would replace the
+    first note silently."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise ValueError(f"line {key_node.start_mark.line + 1}: duplicate key {key!r}")
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
 def load_notes(path: Path | None = None) -> Notes:
     """The notes of format-notes.yml, checked."""
     path = path or NOTES_FILE
-    return parse_notes(yaml.safe_load(path.read_text()), path.name)
+    try:
+        # UniqueKeyLoader is a SafeLoader: no arbitrary object is built
+        data = yaml.load(path.read_text(), Loader=UniqueKeyLoader)
+    except ValueError as error:
+        raise ValueError(f"{path.name}: {error}") from error
+    return parse_notes(data, path.name)
 
 
 def stale_notes(notes: Notes, formats_by_package: dict[str, Formats]) -> list[str]:
@@ -186,11 +206,15 @@ def note_of(notes: Notes, package: str, extension: str, type_name: str, directio
 def rows_of(package: str, formats: Formats, notes: Notes) -> list[Row]:
     """The rows of the formats of a package: a format read and written with different
     notes gives two rows; then the types of the same extension, directions and note
-    share a row, and so do the extensions of the same types, directions and note
-    (.tif, .tiff). Sorted by extension, the read formats first."""
+    share a row, and so do the extensions of the same types, directions and note that
+    follow each other in the sorted extensions of the table (.tif, .tiff), so that each
+    row stays at its place in alphabetical order. Sorted by extension, the read formats
+    first."""
     order = {type_name: index for index, type_name in enumerate(formats)}
+    by_extension = sorted(extensions_of(formats).items())
+    position = {extension: index for index, (extension, _) in enumerate(by_extension)}
     cells: dict[tuple[str, bool, bool, str], list[str]] = {}
-    for extension, types in sorted(extensions_of(formats).items()):
+    for extension, types in by_extension:
         for type_name in sorted(types, key=order.__getitem__):
             directions = types[type_name]
             texts = {direction: note_of(notes, package, extension, type_name, direction) for direction in directions}
@@ -201,12 +225,17 @@ def rows_of(package: str, formats: Formats, notes: Notes) -> list[Row]:
             for part_directions, note in parts:
                 key = (extension, "input" in part_directions, "output" in part_directions, note)
                 cells.setdefault(key, []).append(type_name)
-    merged: dict[tuple[tuple[str, ...], bool, bool, str], list[str]] = {}
+    merged: dict[tuple[tuple[str, ...], bool, bool, str], list[list[str]]] = {}
     for (extension, read, write, note), type_names in cells.items():
-        merged.setdefault((tuple(type_names), read, write, note), []).append(extension)
+        runs = merged.setdefault((tuple(type_names), read, write, note), [])
+        if runs and position[runs[-1][-1]] + 1 == position[extension]:
+            runs[-1].append(extension)
+        else:
+            runs.append([extension])
     rows = [
-        Row(tuple(extensions), type_names, read, write, note)
-        for (type_names, read, write, note), extensions in merged.items()
+        Row(tuple(run), type_names, read, write, note)
+        for (type_names, read, write, note), runs in merged.items()
+        for run in runs
     ]
     return sorted(rows, key=lambda row: (row.extensions[0], not row.input, order[row.types[0]]))
 
@@ -225,17 +254,21 @@ def type_cell(type_name: str, exports: dict[str, str], links: dict[str, str]) ->
     return (f"[{code}]({link})" if link else code) + suffix
 
 
+def access(row: Row) -> str:
+    """What the packages do with the format: read, write, or both."""
+    return ", ".join(word for word, done in (("read", row.input), ("write", row.output)) if done)
+
+
 def render_table(rows: list[Row], exports: dict[str, str], links: dict[str, str]) -> str:
     """A Markdown table of rows; the Notes column only when a row has a note."""
     with_notes = any(row.note for row in rows)
-    header = ["Extension", "Object type", "Input", "Output"] + (["Notes"] if with_notes else [])
+    header = ["Extension", "Object type", "Access"] + (["Notes"] if with_notes else [])
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     for row in rows:
         cells = [
             ", ".join(f".{extension}" for extension in row.extensions),
             " ".join(type_cell(type_name, exports, links) for type_name in row.types),
-            "✓" if row.input else "",
-            "✓" if row.output else "",
+            access(row),
         ]
         if with_notes:
             cells.append(row.note.replace("|", "\\|"))
@@ -298,12 +331,14 @@ def read_links(path: Path | None = None) -> dict[str, str]:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    OUTPUT_FILE.unlink(missing_ok=True)  # a failed run leaves no stale tables to publish
     python = python_ref.VENV_DIR / "bin" / "python"
     if not python.exists():
         log.error("%s missing: run npm run reference:python first", python)
         return 1
     resolved = versions.read_lock()
-    modules = [m for m in versions.load_modules() if m.section == "open-source" and m.name in resolved]
+    all_modules = versions.load_modules()
+    modules = [m for m in all_modules if m.section == "open-source" and m.name in resolved]
     import_names = [module.import_name for module in modules]
     probes = {}
     for module in modules:
@@ -322,12 +357,16 @@ def main() -> int:
     exports = {name: qualname for probe in probes.values() for name, qualname in probe["exports"].items()}
 
     notes = load_notes()
-    for package in sorted(set(notes) - set(formats_by_package)):
-        log.warning("%s: notes of a package that is not documented: not checked", package)
+    known = {module.name for module in all_modules}
+    unknown = sorted(set(notes) - known)
+    for package in unknown:
+        log.error("%s: notes of a package that is not in modules.yml (%s)", package, NOTES_FILE.name)
+    for package in sorted(set(notes) & known - set(formats_by_package)):
+        log.warning("%s: notes of a package whose formats are not listed: not checked", package)
     stale = stale_notes(notes, formats_by_package)
     for message in stale:
         log.error("%s: note of a format that is not registered (%s)", message, NOTES_FILE.name)
-    if stale:
+    if unknown or stale:
         return 1
 
     OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
