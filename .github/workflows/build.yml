@@ -47,8 +47,10 @@ jobs:
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           token: ${{ secrets.TOKEN }}
       # The cache key holds the versions to document: resolve them first
+      # The warnings about packages missing from the docs or from the Versions files come
+      # once, as annotations, from the "Generate the reference" step
       - name: Resolve the versions
-        run: uv run --project scripts/reference scripts/reference/versions.py
+        run: uv run --project scripts/reference scripts/reference/versions.py --no-warnings
       # Pull requests from forks can restore this cache: it never holds the headers of
       # the commercial packages, which cpp_ref.py keeps in .reference-commercial and this
       # workflow downloads again on every run. The Python venv is not cached either: its
@@ -127,7 +129,7 @@ jobs:
       # This job does not wait for the build job: it resolves the versions on its own,
       # from the same Versions files, into its own .reference-cache/versions.lock.json
       - name: Resolve the versions
-        run: uv run --project scripts/reference scripts/reference/versions.py
+        run: uv run --project scripts/reference scripts/reference/versions.py --no-warnings
       - name: Download the C++ packages
         env:
           GH_TOKEN: ${{ github.token }}

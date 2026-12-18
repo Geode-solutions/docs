@@ -12,6 +12,11 @@
 #
 # Adding a package is one entry here: it also adds its row to the install table of
 # reference/index.md (scripts/install-table.mjs). Names missing from the Versions files are skipped.
+#
+# The reference build warns (a GitHub annotation in CI, never a failure) about every
+# package the Versions files release (their `python` field) that is neither a module here
+# nor in `ignored`. `ignored` lists the released packages that are on purpose not
+# documented: only public package names (PyPI), never a repository name.
 
 sections:
   open-source: Open source
@@ -40,3 +45,16 @@ modules:
     section: vease
     version_repo: Vease
     extra_modules: [vease.resources] # vease.data is a DataResource...
+
+# Released, public on PyPI, and not documented: the back ends of the web applications, and
+# the brand assets of the web applications
+ignored:
+  - geode-style
+  - opengeodeweb-back
+  - opengeodeweb-microservice
+  - opengeodeweb-viewer
+  - pegghy-back
+  - pegghy-viewer
+  - vease-back
+  - vease-modeling-back
+  - vease-viewer

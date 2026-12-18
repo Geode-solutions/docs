@@ -99,9 +99,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cpp_ref.find_doxygen()  # fail now rather than after the Python reference
     modules = versions.load_modules()
-    resolved, skipped = versions.resolve_versions(modules, *versions.fetch_versions())
-    for name in skipped:
-        log.warning("%s: not in the Versions files, skipped", name)
+    resolved = versions.check_versions(modules, *versions.fetch_versions())
     changed = versions.write_lock(resolved, LOCK_FILE)
     cpp_packages = [module.name for module in modules if module.name in resolved and module.section != "vease"]
     if not args.force and up_to_date(changed, cpp_packages):

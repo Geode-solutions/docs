@@ -91,3 +91,73 @@ def test_modules_yml_lists_the_documented_packages():
 def test_modules_yml_entries_are_complete(field):
     for entry in versions.load_modules():
         assert getattr(entry, field)
+
+
+def test_released_packages_the_docs_do_not_know_are_listed_by_package_name():
+    modules = [module("opengeode-core"), module("vease", section="vease", version_repo="Vease")]
+    unknown = versions.unknown_packages(modules, VERSIONS, VERSIONS_WEB)
+    # Entries without a package name (Tool, Vease) are not packages: never listed
+    assert unknown == ["geode-common", "opengeodeweb-back"]
+    assert not any("Secret" in name or "Repo" in name for name in unknown)
+
+
+def test_ignored_packages_are_not_listed():
+    modules = [module("opengeode-core")]
+    ignored = frozenset({"opengeodeweb-back"})
+    assert versions.unknown_packages(modules, VERSIONS, VERSIONS_WEB, ignored) == ["geode-common"]
+
+
+def test_check_versions_warns_about_both_sides(monkeypatch, caplog):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(versions, "load_ignored", lambda: frozenset({"opengeodeweb-back"}))
+    modules = [module("opengeode-core"), module("geode-unknown")]
+    with caplog.at_level("WARNING", logger="reference.versions"):
+        resolved = versions.check_versions(modules, VERSIONS, VERSIONS_WEB)
+    assert resolved == {"opengeode-core": "20.8.0"}
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages[0] == "geode-unknown: not in the Versions files, skipped"
+    assert messages[1].startswith("geode-common: released by the Versions files but not documented")
+    assert len(messages) == 2
+    assert not any("Secret" in message for message in messages)
+
+
+def test_warnings_are_annotations_in_github_actions(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    versions.warn("geode-common: released by the Versions files but not documented")
+    assert capsys.readouterr().out == "::warning::geode-common: released by the Versions files but not documented\n"
+
+
+def test_modules_yml_ignores_only_package_names_it_does_not_document():
+    ignored = versions.load_ignored()
+    assert ignored, "modules.yml has an ignored list"
+    documented = {m.name for m in versions.load_modules()}
+    assert not ignored & documented
+    for name in ignored:
+        # Package names, lower case as in the `python` field: never a repository name
+        assert name == name.lower() and "private" not in name
+
+
+def test_a_name_both_documented_and_ignored_is_an_error(tmp_path):
+    path = tmp_path / "modules.yml"
+    path.write_text(
+        "sections: {open-source: Open source}\n"
+        "modules:\n  - {name: a, import: a, title: A, section: open-source}\n"
+        "ignored: [a, b]\n"
+    )
+    with pytest.raises(ValueError, match="both documented and ignored: a"):
+        versions.load_ignored(path)
+
+
+def test_main_without_warnings_resolves_only(monkeypatch, tmp_path, caplog):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(versions, "fetch_versions", lambda: (VERSIONS, VERSIONS_WEB))
+    monkeypatch.setattr(versions, "load_modules", lambda: [module("opengeode-core"), module("geode-unknown")])
+    monkeypatch.setattr(versions, "LOCK_FILE", tmp_path / "versions.lock.json")
+    monkeypatch.setattr(versions, "ROOT", tmp_path)
+    monkeypatch.setattr(versions, "write_lock", lambda resolved: True)
+    with caplog.at_level("WARNING", logger="reference.versions"):
+        assert versions.main(["--no-warnings"]) == 0
+    assert caplog.records == []
+    with caplog.at_level("WARNING", logger="reference.versions"):
+        assert versions.main([]) == 0
+    assert len(caplog.records) >= 2
