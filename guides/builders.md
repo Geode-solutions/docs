@@ -155,9 +155,9 @@ assert surface.nb_polygons() == 1 and surface.nb_vertices() == 5
 
 :::
 
-![The surface after the deletion of polygon 0: the quadrangle is now polygon 0, and vertex 0 is isolated.](builders1.svg)
+![Deleting polygon 0, the triangle: the quadrangle becomes polygon 0, and vertex 0 is left isolated.](builders1.svg)
 
-A vertex of a surface is deleted once no polygon uses it.
+A vertex can be deleted only once no polygon uses it.
 `delete_isolated_vertices` deletes all the vertices that no polygon uses, here vertex 0,
 and returns the mapping of the vertices:
 
@@ -177,7 +177,7 @@ assert surface.polygon_vertices(0) == [0, 2, 3, 1]
 
 :::
 
-![The surface after the deletion of vertex 0: 4 vertices renumbered from 0 to 3, and one polygon.](builders2.svg)
+![Deleting the isolated vertex 0: the vertices 1, 2, 3 and 4 become 0, 1, 2 and 3, and the quadrangle is made of the vertices 0, 2, 3, 1.](builders2.svg)
 
 The builders of the other meshes have the same functions for their own elements:
 `delete_edges` for an `EdgedCurve`, `delete_polyhedra` and `delete_isolated_vertices`

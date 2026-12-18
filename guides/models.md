@@ -9,7 +9,7 @@ A model describes an object by its parts and how they connect, each part having 
 mesh. [`BRep`](/reference/cpp/opengeode-core/BRep), for Boundary Representation, is the
 3D model of OpenGeode: this guide uses it as an example.
 
-![A cube described as a BRep: its Corners (green), Lines (blue), Surfaces (gray) and its Block.](datamodel1.svg)
+![A cube with an ellipse drawn on its right face: the object that a BRep describes in the figures of this guide.](datamodel1.svg)
 
 ## A model to work with
 
@@ -59,7 +59,11 @@ A `BRep` is made of four types of components, each one with a mesh:
 | Surface   | a `SurfaceMesh3D` (polygons)        | the border of Blocks           |
 | Block     | a `SolidMesh3D` (polyhedra)         | a volume                       |
 
-![The Surfaces of the cube, in gray.](datamodel2.svg)
+![The Surfaces of the cube, in gray, drawn apart: one per face, the right face split along the ellipse into a disc and the ring around it.](datamodel2.svg)
+
+![The Lines, in blue, added to the Surfaces: the 12 edges of the cube and the ellipse, which bound the Surfaces.](datamodel3.svg)
+
+![The Corners, in green, added to the Lines and Surfaces: one at each vertex of the cube, at the ends of its edges; the closed ellipse has none.](datamodel4.svg)
 
 The model gives the number of components of each type, and iterates on them:
 
@@ -117,7 +121,7 @@ keep its `uuid` instead.
 
 ## Relationships
 
-![The boundary relationships of a Surface: the Lines bounding it.](datamodel3.svg)
+![Boundary relationships, drawn as curved teal arrows: from each Corner to the Lines it bounds, and from each Line to the Surfaces it bounds.](datamodel5.svg)
 
 The components are related to each other. The relationships are of two kinds, each one
 with its opposite:
@@ -129,7 +133,7 @@ with its opposite:
   it, as a fault Line inside a Surface. Corners and Lines can be internal to a Surface,
   Corners, Lines and Surfaces internal to a Block.
 
-![Incidences, in brown: the Surfaces incident to a Line, and the Blocks incident to a Surface.](datamodel6.svg)
+![Incidence relationships, drawn as straight brown arrows next to the teal boundary arrows: from each Line to its Corners, and from each Surface to its Lines.](datamodel6.svg)
 
 The model gives, for each component, its related components:
 
@@ -163,12 +167,13 @@ assert len(brep.incident_blocks(same_surface)) == 1
 Each Surface of the box, a face, has 4 boundary Lines, and each Line bounds 2 Surfaces.
 
 A Line is closed if it has no boundary Corner, or a single one that both its ends share.
+A Line with more than two boundary Corners is not valid: a Line has only two ends.
 A Surface is closed if it has no boundary Line. The internal components do not change
 whether a component is closed.
 
 ## Collections
 
-![A collection: the Surfaces of one side of the cube, gathered.](datamodel7.svg)
+![The cube with its right face in red: the Surfaces of this side, gathered in a collection.](datamodel7.svg)
 
 A collection gathers components, its **items**, under a name: the Surfaces of one side
 of the box, the Blocks of one geological layer. A `BRep` has a collection type for each
@@ -210,7 +215,7 @@ assert len(brep.model_boundary_items(brep.model_boundary(boundary_id))) == 6
 
 ## Unique vertices
 
-![Unique vertices: the vertices of several component meshes at the same point of the model, in blue.](datamodel8.svg)
+![Unique vertices: at a vertex of the cube and on an edge, the vertices of several component meshes at the same point, circled by a dashed line.](datamodel8.svg)
 
 Each component mesh has its own vertices, numbered from 0. At a corner of the box, a
 Corner, three Lines and three Surfaces each have a vertex: they represent a single
