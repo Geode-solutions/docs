@@ -141,10 +141,11 @@ function entry(info, page, description = info.description) {
 }
 
 // The description of a page in the list of its package, without what the list says:
-// "C++ class geode::X of opengeode-core 20.8.0: Summary" -> "geode::X: Summary"
-function packageEntryDescription(description) {
+// "C++ class geode::X of opengeode-core 20.8.0: Summary" -> "geode::X: Summary",
+// "Python class opengeode.X of opengeode-core 20.8.0: Summary" -> "opengeode.X: Summary"
+export function packageEntryDescription(description) {
   return description
-    .replace(/^C\+\+ (?:class|struct|union) (\S+) of \S+ \S+(?:: |\.$)/, "$1: ")
+    .replace(/^(?:C\+\+ (?:class|struct|union)|Python class) (\S+) of \S+ \S+(?:: |\.$)/, "$1: ")
     .replace(/: $/, "");
 }
 
