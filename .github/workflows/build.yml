@@ -19,7 +19,7 @@ jobs:
   # Builds the site; never sees the Netlify secrets, as it runs third-party code (npm
   # lifecycle scripts, the generators and their dependencies)
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
       # Part of the cache key below: the Doxygen XML of the cached packages depends on it
@@ -37,8 +37,9 @@ jobs:
           python-version: "3.14"
       # Its own cache keeps the downloaded wheels of the Python reference
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      # The official release, pinned: Ubuntu's Doxygen (1.9.8) expands the library macros of the
-      # headers differently, and loses classes such as geode::OpenGeodeBasicLibrary
+      # The official release, pinned. The runner image has no Doxygen, and Ubuntu's is older:
+      # 1.9.8 (24.04) loses the classes declared through the library macros of the headers,
+      # such as geode::OpenGeodeBasicLibrary; 1.15.0 (26.04) drops the deprecation notes
       - name: Install Doxygen
         env:
           DOXYGEN_SHA256: 14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90
@@ -127,7 +128,7 @@ jobs:
   # reference against the released archives of the open-source modules, in the image
   # these archives are built in
   guides-cpp:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container: ghcr.io/geode-solutions/ubuntu:master
     timeout-minutes: 30
     # The container's default shell is sh, which has no process substitution
@@ -175,7 +176,7 @@ jobs:
   deploy:
     needs: build
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     # Shows a "View deployment" link on the pull request (and on master) to the deployed site
     environment:

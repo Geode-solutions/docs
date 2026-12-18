@@ -1,0 +1,5 @@
+# actionlint 1.7.12 and older predate the ubuntu-26.04 runner image (GitHub-hosted, generally
+# available): declare its label until actionlint knows it
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
