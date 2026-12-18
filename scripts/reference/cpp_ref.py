@@ -1,0 +1,1253 @@
+"""Generate the C++ API reference from the public headers of the released packages.
+
+    uv run --project scripts/reference scripts/reference/cpp_ref.py
+
+1. Resolve the version and the repository of each modules.yml package from the Versions
+   files (the repository names are runtime only: some are private).
+2. Download the Ubuntu archive of its release with `gh`, and extract only its public
+   headers, include/geode/**, into .reference-cache/cpp/<package>/include/. The archive
+   is deleted right after.
+3. Run Doxygen on these headers (XML only), from Doxyfile.in.
+4. Render one page per class, reference/cpp/<package>/<Class>.md, the free functions of
+   each namespace, one index page per package, the sidebar fragment
+   reference/cpp/sidebar.json, and the class index .reference-cache/cpp-index.json that
+   crosslink.py uses to link the Python and C++ pages.
+
+Pages never show file paths, only the include path of a header (geode/mesh/...hpp): the
+paths of the archives and of the repositories stay out of the generated files.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+import render
+import versions
+from versions import CACHE_DIR, ROOT, Module
+
+CPP_CACHE = CACHE_DIR / "cpp"
+INDEX_FILE = CACHE_DIR / "cpp-index.json"
+DOXYFILE_IN = Path(__file__).resolve().parent / "Doxyfile.in"
+DOXYGEN = "/usr/bin/doxygen"
+CPP_DIR = ROOT / "reference" / "cpp"
+CPP_LINK = "/reference/cpp"
+
+log = logging.getLogger("reference.cpp")
+
+
+# --- release assets -----------------------------------------------------------------
+
+ASSET_SUFFIXES = ("-ubuntu.tar.gz", "-ubuntu-private.tar.gz")
+
+
+def select_asset(names: list[str]) -> str | None:
+    """The Ubuntu archive among the assets of a release: the public one, else the
+    private one; None when there is neither."""
+    for suffix in ASSET_SUFFIXES:
+        found = sorted(name for name in names if name.endswith(suffix))
+        if found:
+            return found[0]
+    return None
+
+
+def header_path(name: str) -> str | None:
+    """The path under include/ of a public header of an archive member
+    (`<folder>/include/geode/a.hpp` -> `geode/a.hpp`), or None for any other member."""
+    path = PurePosixPath(name)
+    parts = path.parts
+    if path.is_absolute() or ".." in parts or len(parts) < 4:
+        return None
+    if parts[1:3] != ("include", "geode"):
+        return None
+    return PurePosixPath(*parts[2:]).as_posix()
+
+
+def extract_headers(tarball: Path, include_dir: Path) -> int:
+    """Extract the public headers of an archive into include_dir; return their number.
+
+    Only regular files under <folder>/include/geode/ are written, never through a link
+    or outside include_dir."""
+    include_dir = include_dir.resolve()
+    count = 0
+    with tarfile.open(tarball, "r:*") as tar:
+        for member in tar:
+            if not member.isfile():
+                continue
+            relative = header_path(member.name)
+            if relative is None:
+                continue
+            target = (include_dir / relative).resolve()
+            if not target.is_relative_to(include_dir):
+                continue
+            source = tar.extractfile(member)
+            if source is None:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with source, target.open("wb") as out:
+                shutil.copyfileobj(source, out)
+            count += 1
+    return count
+
+
+def _gh(*args: str) -> str:
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+
+
+def release_assets(repo: str, version: str) -> list[str]:
+    """The asset names of the release v<version> of Geode-solutions/<repo>."""
+    output = _gh("release", "view", f"v{version}", "-R", f"Geode-solutions/{repo}", "--json", "assets")
+    return [asset["name"] for asset in json.loads(output)["assets"]]
+
+
+def fetch_headers(name: str, repo: str, version: str) -> Path | None:
+    """The include directory of the public headers of a package, downloaded if the cache
+    does not hold this version; None when the release has no Ubuntu archive.
+
+    The repository and archive names are logged, never written to a file."""
+    package_dir = CPP_CACHE / name
+    include_dir = package_dir / "include"
+    stamp = package_dir / "version"
+    if stamp.exists() and stamp.read_text().strip() == version and (include_dir / "geode").is_dir():
+        log.info("%s %s: headers cached", name, version)
+        return include_dir
+    asset = select_asset(release_assets(repo, version))
+    if asset is None:
+        log.warning("%s: no Ubuntu archive in the release v%s of %s, skipped", name, version, repo)
+        return None
+    if package_dir.exists():
+        shutil.rmtree(package_dir)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="download-") as download:
+        start = time.monotonic()
+        _gh("release", "download", f"v{version}", "-R", f"Geode-solutions/{repo}", "-p", asset, "-D", download)
+        tarball = Path(download) / asset
+        count = extract_headers(tarball, include_dir)
+        tarball.unlink()
+    if count == 0:
+        log.warning("%s: no header under include/geode in %s, skipped", name, asset)
+        return None
+    stamp.write_text(version + "\n")
+    log.info("%s %s: %d headers from %s in %.1fs", name, version, count, asset, time.monotonic() - start)
+    return include_dir
+
+
+# --- Doxygen configuration ------------------------------------------------------------
+
+_EXPORT_RE = re.compile(r"^\s*#\s*define\s+((?:open)?geode_\w+_api)\b", re.M)
+_FUNCTION_MACRO_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)\(", re.M)
+
+# Expansions of the helper macros of OpenGeode (geode/basic/common.hpp, pimpl.hpp,
+# passkey.hpp, library.hpp), which the headers of every module use. They are defined
+# in the OpenGeode headers only, so they are listed here for all modules:
+# - the copy/move disablers open a public section, as they do: the members after
+#   them keep their access;
+# - the dimension aliases become the `using SurfaceMesh3D = SurfaceMesh< 3 >` they
+#   declare, which the class pages list;
+# - a forward declaration declares nothing to document: Doxygen would make an empty
+#   class of `template < index_t > class Class` in every module declaring it;
+# - the PIMPL member is private, and a PASSKEY reserves members to a friend class (the
+#   builder): both are left out, like the members taking a key (see parse_member);
+# - a library declares its <Project><Library>Library class, whose initialize() is
+#   the API of a module.
+HELPER_MACROS = {
+    "OPENGEODE_DISABLE_COPY": "OPENGEODE_DISABLE_COPY(Class)=public:",
+    "OPENGEODE_DISABLE_MOVE": "OPENGEODE_DISABLE_MOVE(Class)=public:",
+    "OPENGEODE_DISABLE_COPY_AND_MOVE": "OPENGEODE_DISABLE_COPY_AND_MOVE(Class)=public:",
+    "OPENGEODE_TEMPLATE_ASSERT_2D_OR_3D": "OPENGEODE_TEMPLATE_ASSERT_2D_OR_3D(type)=",
+    "OPENGEODE_TEMPLATE_ASSERT_1D_OR_2D_OR_3D": "OPENGEODE_TEMPLATE_ASSERT_1D_OR_2D_OR_3D(type)=",
+    "OPENGEODE_TEMPLATE_ASSERT_2D": "OPENGEODE_TEMPLATE_ASSERT_2D(type)=",
+    "OPENGEODE_TEMPLATE_ASSERT_3D": "OPENGEODE_TEMPLATE_ASSERT_3D(type)=",
+    "ALIAS_1D": "ALIAS_1D(Class)=using Class##1D = Class< 1 >",
+    "ALIAS_2D": "ALIAS_2D(Class)=using Class##2D = Class< 2 >",
+    "ALIAS_3D": "ALIAS_3D(Class)=using Class##3D = Class< 3 >",
+    "ALIAS_2D_AND_3D": "ALIAS_2D_AND_3D(Class)=using Class##2D = Class< 2 >; using Class##3D = Class< 3 >",
+    "ALIAS_1D_AND_2D_AND_3D": (
+        "ALIAS_1D_AND_2D_AND_3D(Class)=using Class##1D = Class< 1 >; "
+        "using Class##2D = Class< 2 >; using Class##3D = Class< 3 >"
+    ),
+    "FORWARD_DECLARATION_DIMENSION_CLASS": "FORWARD_DECLARATION_DIMENSION_CLASS(Class)=",
+    "FORWARD_DECLARATION_DIMENSION_STRUCT": "FORWARD_DECLARATION_DIMENSION_STRUCT(Struct)=",
+    "IMPLEMENTATION_MEMBER": "IMPLEMENTATION_MEMBER(impl)=",
+    "PASSKEY": "PASSKEY(Friend,Key)=",
+    "OPENGEODE_LIBRARY": (
+        "OPENGEODE_LIBRARY(export_api,project_name,library_name)="
+        "class project_name##library_name##Library : public geode::Library "
+        "{ public: static void initialize(); }; "
+        "class project_name##library_name##Exception : public project_name##Exception {}"
+    ),
+}
+
+
+def _headers(include_dir: Path) -> list[Path]:
+    return sorted(path for pattern in ("*.hpp", "*.h") for path in include_dir.rglob(pattern))
+
+
+def export_macros(include_dir: Path) -> list[str]:
+    """The export macros (opengeode_mesh_api, geode_common_core_api...) the headers define."""
+    found = set()
+    for path in _headers(include_dir):
+        found.update(_EXPORT_RE.findall(path.read_text(errors="replace")))
+    return sorted(found)
+
+
+def function_macros(include_dir: Path) -> list[str]:
+    """The function-like macros the headers define."""
+    found = set()
+    for path in _headers(include_dir):
+        found.update(_FUNCTION_MACRO_RE.findall(path.read_text(errors="replace")))
+    return sorted(found)
+
+
+def predefined(exports: list[str], macros: list[str]) -> list[str]:
+    """PREDEFINED of Doxygen: the export macros emptied, the helper macros expanded, and
+    any other function-like macro of the ecosystem emptied (a macro call left in a
+    header reads as a declaration: BITSERY_INPUT_MESH_DIMENSION( PointSet );)."""
+    entries = [f"{name}=" for name in sorted(set(exports))]
+    entries += HELPER_MACROS.values()
+    entries += [f"{name}(...)=" for name in sorted(set(macros)) if name not in HELPER_MACROS]
+    return entries
+
+
+def doxyfile(
+    template: str, *, project: str, input_dir: str, output_dir: str, strip: str, predefined: list[str]
+) -> str:
+    """The Doxyfile of a module, from Doxyfile.in."""
+    values = {
+        "@PROJECT_NAME@": project,
+        "@INPUT@": input_dir,
+        "@OUTPUT_DIRECTORY@": output_dir,
+        "@STRIP_FROM_PATH@": strip,
+        "@PREDEFINED@": " \\\n                         ".join(f'"{entry}"' for entry in predefined),
+    }
+    for key, value in values.items():
+        template = template.replace(key, value)
+    return template
+
+
+def run_doxygen(name: str, include_dir: Path, macros: list[str]) -> Path:
+    """Run Doxygen on the headers of a package; return its XML directory."""
+    output_dir = include_dir.parent / "doxygen"
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    output_dir.mkdir(parents=True)
+    config = doxyfile(
+        DOXYFILE_IN.read_text(),
+        project=name,
+        input_dir=str(include_dir / "geode"),
+        output_dir=str(output_dir),
+        strip=str(include_dir),
+        predefined=predefined(export_macros(include_dir), macros),
+    )
+    path = output_dir / "Doxyfile"
+    path.write_text(config)
+    subprocess.run([DOXYGEN, str(path)], check=True, capture_output=True, text=True)
+    return output_dir / "xml"
+
+
+# --- Doxygen XML ----------------------------------------------------------------------
+
+HIDDEN_SCOPES = frozenset({"internal", "detail"})
+PIMPL_NAMES = frozenset({"Impl", "impl", "impl_"})
+CLASS_KINDS = frozenset({"class", "struct", "union"})
+# The key parameter of the members a PASSKEY reserves to a friend class (SurfaceMeshKey)
+PASSKEY_RE = re.compile(r"(?:\w+::)*\w+Key")
+HIDDEN_TYPE_RE = re.compile(r"\b(?:internal|detail)::")
+
+
+@dataclass
+class Param:
+    type: str
+    name: str = ""
+    default: str = ""
+
+    def text(self) -> str:
+        text = f"{self.type} {self.name}".strip()
+        return f"{text} = {self.default}" if self.default else text
+
+
+@dataclass
+class EnumValue:
+    name: str
+    initializer: str = ""
+    brief: str = ""
+
+
+@dataclass
+class Member:
+    """A public member of a class or namespace: function, typedef, enum or variable."""
+
+    kind: str
+    name: str
+    qualname: str
+    type: str = ""
+    args: str = ""
+    params: list[Param] = field(default_factory=list)
+    template_params: list[str] = field(default_factory=list)
+    static: bool = False
+    virtual: bool = False
+    explicit: bool = False
+    constexpr: bool = False
+    strong: bool = False
+    initializer: str = ""
+    definition: str = ""
+    values: list[EnumValue] = field(default_factory=list)
+    brief: str = ""
+    detail: str = ""
+    header: str = ""
+    alias_of: str = ""  # typedef `X< N >` of a class of the same run: the class refid
+
+
+@dataclass
+class Base:
+    name: str
+    virtual: bool = False
+
+
+@dataclass
+class CppClass:
+    """A class, struct or union, or a namespace (kind "namespace")."""
+
+    qualname: str
+    name: str
+    kind: str
+    refid: str = ""
+    template_params: list[str] = field(default_factory=list)
+    bases: list[Base] = field(default_factory=list)
+    include: str = ""
+    brief: str = ""
+    detail: str = ""
+    members: list[Member] = field(default_factory=list)
+    inner_classes: list[str] = field(default_factory=list)
+
+
+def split_qualname(qualname: str) -> list[str]:
+    """The scopes of a qualified name, `::` inside template arguments kept."""
+    parts, depth, current, index = [], 0, "", 0
+    while index < len(qualname):
+        char = qualname[index]
+        if char == "<":
+            depth += 1
+        elif char == ">":
+            depth -= 1
+        elif depth == 0 and qualname.startswith("::", index):
+            parts.append(current)
+            current, index = "", index + 2
+            continue
+        current += char
+        index += 1
+    parts.append(current)
+    return parts
+
+
+def strip_template_args(name: str) -> str:
+    """`A< B< 2 > >::C` -> `A::C`."""
+    out, depth = "", 0
+    for char in name:
+        if char == "<":
+            depth += 1
+        elif char == ">":
+            depth -= 1
+        elif depth == 0:
+            out += char
+    return out.strip()
+
+
+def is_public_name(qualname: str) -> bool:
+    """Whether a symbol is public API: not in an internal or detail scope, not a PIMPL."""
+    parts = [strip_template_args(part) for part in split_qualname(qualname)]
+    return not any(part in HIDDEN_SCOPES or part in PIMPL_NAMES for part in parts)
+
+
+def include_path(file: str) -> str:
+    """The include path of a header (geode/mesh/a.hpp), whatever the location prefix."""
+    marker = file.rfind("/include/geode/")
+    if marker >= 0:
+        return file[marker + len("/include/") :]
+    index = file.find("geode/")
+    return file[index:] if index >= 0 else PurePosixPath(file).name
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def _text(element: ET.Element | None) -> str:
+    """The text of an element, <sp/> as spaces."""
+    if element is None:
+        return ""
+    parts = [element.text or ""]
+    for child in element:
+        parts.append(" " if child.tag == "sp" else _text(child))
+        parts.append(child.tail or "")
+    return "".join(parts)
+
+
+def _type_text(element: ET.Element | None) -> str:
+    """A type, `T &` written `T&` as in the sources."""
+    text = _normalize(_text(element)).strip()
+    return re.sub(r"\s+([&*]+)(?=\s|$|,|\))", r"\1", text)
+
+
+# --- descriptions ---------------------------------------------------------------------
+
+SIMPLESECT_TITLES = {
+    "return": "Returns",
+    "see": "See also",
+    "note": "Note",
+    "warning": "Warning",
+    "attention": "Attention",
+    "pre": "Precondition",
+    "post": "Postcondition",
+    "deprecated": "Deprecated",
+    "since": "Since",
+    "remark": "Remark",
+    "invariant": "Invariant",
+    "todo": "To do",
+}
+PARAMETER_TITLES = {
+    "param": "Parameters",
+    "templateparam": "Template parameters",
+    "exception": "Exceptions",
+    "retval": "Return values",
+}
+INLINE_TAGS = frozenset(
+    {"ref", "bold", "emphasis", "underline", "strike", "small", "superscript", "subscript", "center", "s", "del", "ins"}
+)
+
+
+def code_span(text: str) -> str:
+    """Inline code, escaped for VitePress by render.escape_text."""
+    text = _normalize(text).strip()
+    if not text:
+        return ""
+    ticks = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return render.escape_text(f"{ticks}{pad}{text}{pad}{ticks}")
+
+
+def _prose(text: str | None) -> str:
+    return render.escape_text(_normalize(text)) if text else ""
+
+
+def _inline(element: ET.Element) -> tuple[str, list[str]]:
+    """The inline Markdown of an element and the blocks (lists, code...) inside it."""
+    parts, blocks = [_prose(element.text)], []
+    for child in element:
+        tag = child.tag
+        if tag in ("computeroutput", "formula"):
+            parts.append(code_span(_text(child)))
+        elif tag in INLINE_TAGS:
+            text, inner = _inline(child)
+            parts.append(text)
+            blocks += inner
+        elif tag in ("sp", "linebreak"):
+            parts.append(" ")
+        elif tag == "ulink":
+            label, url = _normalize(_text(child)).strip(), child.get("url", "")
+            parts.append(_prose(url if label in ("", url) else f"{label} ({url})"))
+        elif tag in ("anchor", "indexentry"):
+            pass
+        else:
+            blocks += _blocks(child)
+        parts.append(_prose(child.tail))
+    return "".join(parts), blocks
+
+
+def _paragraph_blocks(para: ET.Element) -> list[str]:
+    text, blocks = _inline(para)
+    text = text.strip()
+    return ([text] if text else []) + blocks
+
+
+def _flat(element: ET.Element) -> str:
+    """The Markdown of an element's paragraphs as one line (list items, parameters)."""
+    pieces = []
+    for child in element:
+        if child.tag == "para":
+            text, blocks = _inline(child)
+            pieces.append(" ".join(piece for piece in [text.strip(), *blocks] if piece))
+    if not pieces:
+        pieces.append(_inline(element)[0].strip())
+    return " ".join(piece for piece in pieces if piece)
+
+
+def _blocks(element: ET.Element) -> list[str]:
+    """The Markdown blocks of a block element of a description."""
+    tag = element.tag
+    if tag == "para":
+        return _paragraph_blocks(element)
+    if tag == "parameterlist":
+        items = []
+        for item in element.findall("parameteritem"):
+            names = ", ".join(code_span(_text(name)) for name in item.iter("parametername"))
+            description = _flat(item.find("parameterdescription"))
+            items.append(f"- {names}: {description}" if description else f"- {names}")
+        title = PARAMETER_TITLES.get(element.get("kind", ""), "Parameters")
+        return [f"**{title}:**\n\n" + "\n".join(items)] if items else []
+    if tag == "simplesect":
+        kind = element.get("kind", "")
+        title = SIMPLESECT_TITLES.get(kind, kind.capitalize())
+        if kind == "par":
+            title = _normalize(_text(element.find("title"))).strip() or "Note"
+        body = _flat(element)
+        return [f"**{_prose(title)}:** {body}".strip()] if body else []
+    if tag == "xrefsect":
+        title = _normalize(_text(element.find("xreftitle"))).strip()
+        body = _flat(element.find("xrefdescription"))
+        return [f"**{_prose(title)}:** {body}".strip()] if body else []
+    if tag in ("itemizedlist", "orderedlist"):
+        marker = "-" if tag == "itemizedlist" else "1."
+        items = [f"{marker} {_flat(item)}" for item in element.findall("listitem")]
+        return ["\n".join(items)] if items else []
+    if tag == "programlisting":
+        lines = [_text(line).rstrip() for line in element.findall("codeline")]
+        return [render._fence("\n".join(lines), "cpp")] if lines else []
+    if tag in ("verbatim", "preformatted"):
+        return [render._fence(_text(element).strip("\n"), "text")]
+    if tag == "table":
+        rows = [
+            " | ".join(_flat(entry) for entry in row.findall("entry")) for row in element.findall("row")
+        ]
+        return ["\n".join(f"- {row}" for row in rows if row.strip())] if rows else []
+    if tag in ("heading", "title"):
+        return [f"**{_prose(_normalize(_text(element)).strip())}**"]
+    if tag.startswith("sect") or tag == "internal":
+        if tag == "internal":
+            return []
+        out = []
+        for child in element:
+            out += _blocks(child)
+        return out
+    text = _prose(_normalize(_text(element))).strip()
+    return [text] if text else []
+
+
+def description(element: ET.Element | None) -> str:
+    """The Markdown of a brief or detailed description of Doxygen."""
+    if element is None:
+        return ""
+    blocks = []
+    for child in element:
+        blocks += _blocks(child)
+    return "\n\n".join(block for block in blocks if block)
+
+
+# --- parsing ----------------------------------------------------------------------------
+
+
+def _template_params(element: ET.Element | None) -> list[str]:
+    if element is None:
+        return []
+    return [_param(param).text() for param in element.findall("param")]
+
+
+def _param(element: ET.Element) -> Param:
+    name = _text(element.find("declname")) or _text(element.find("defname"))
+    array = _text(element.find("array"))
+    return Param(
+        type=_type_text(element.find("type")),
+        name=_normalize(name + array).strip(),
+        default=_type_text(element.find("defval")),
+    )
+
+
+def _alias_target(member: ET.Element) -> str:
+    """The refid of the class a typedef names with dimension arguments: `SurfaceMesh< 3 >`."""
+    type_element = member.find("type")
+    if type_element is None:
+        return ""
+    refs = [ref for ref in type_element.findall("ref") if ref.get("kindref") == "compound"]
+    if len(refs) != 1 or (type_element.text or "").strip():
+        return ""
+    if re.fullmatch(r"\s*<\s*[\w:]+\s*>\s*", refs[0].tail or ""):
+        return refs[0].get("refid", "")
+    return ""
+
+
+def parse_member(element: ET.Element) -> Member | None:
+    """A public member of a memberdef, or None when it is not public API."""
+    kind = element.get("kind", "")
+    if kind not in ("function", "typedef", "enum", "variable") or element.get("prot") != "public":
+        return None
+    name = _text(element.find("name")).strip()
+    qualname = _text(element.find("qualifiedname")).strip() or name
+    args = _normalize(_text(element.find("argsstring"))).strip()
+    if not name or name.startswith("~") or name in PIMPL_NAMES or not is_public_name(qualname):
+        return None
+    if re.search(r"=\s*delete\s*$", args):
+        return None
+    params = [_param(param) for param in element.findall("param")]
+    if any(PASSKEY_RE.fullmatch(param.type) for param in params):
+        return None  # a PASSKEY parameter: only the class's builder can call it
+    member_type = _type_text(element.find("type"))
+    if any(HIDDEN_TYPE_RE.search(text) for text in [member_type, *(param.type for param in params)]):
+        return None  # needs an internal or detail type: not callable from the public API
+    location = element.find("location")
+    member = Member(
+        kind=kind,
+        name=name,
+        qualname=qualname,
+        type=member_type,
+        args=args,
+        params=params,
+        template_params=_template_params(element.find("templateparamlist")),
+        static=element.get("static") == "yes",
+        virtual=element.get("virt") in ("virtual", "pure-virtual"),
+        explicit=element.get("explicit") == "yes",
+        constexpr=element.get("constexpr") == "yes",
+        strong=element.get("strong") == "yes",
+        initializer=_normalize(_text(element.find("initializer"))).strip(),
+        definition=_normalize(_text(element.find("definition"))).strip(),
+        brief=description(element.find("briefdescription")),
+        detail=description(element.find("detaileddescription")),
+        header=include_path(location.get("file", "")) if location is not None else "",
+    )
+    if kind == "typedef":
+        member.alias_of = _alias_target(element)
+    for value in element.findall("enumvalue"):
+        member.values.append(
+            EnumValue(
+                name=_text(value.find("name")).strip(),
+                initializer=_normalize(_text(value.find("initializer"))).strip(),
+                brief=_flat_description(value),
+            )
+        )
+    return member
+
+
+def _flat_description(element: ET.Element) -> str:
+    parts = [description(element.find("briefdescription")), description(element.find("detaileddescription"))]
+    return " ".join(part.replace("\n\n", " ") for part in parts if part)
+
+
+def parse_compound(compound: ET.Element) -> CppClass | None:
+    """A documented class or namespace of a compounddef, or None (files, directories,
+    internal and detail scopes, other namespaces than geode)."""
+    kind = compound.get("kind", "")
+    if kind not in CLASS_KINDS and kind != "namespace":
+        return None
+    if compound.get("prot", "public") != "public":
+        return None
+    qualname = _normalize(_text(compound.find("compoundname"))).strip()
+    parts = split_qualname(qualname)
+    if parts[0] != "geode" or not is_public_name(qualname):
+        return None
+    bases = [
+        Base(name=_normalize(_text(base)).strip(), virtual=base.get("virt") == "virtual")
+        for base in compound.findall("basecompoundref")
+        if base.get("prot") == "public" and not HIDDEN_TYPE_RE.search(_text(base))
+    ]
+    inner = [
+        _text(inner).strip()
+        for inner in compound.findall("innerclass")
+        if inner.get("prot", "public") == "public" and is_public_name(_text(inner))
+    ]
+    members = []
+    for section in compound.findall("sectiondef"):
+        for element in section.findall("memberdef"):
+            member = parse_member(element)
+            if member is not None:
+                members.append(member)
+    location = compound.find("location")
+    include = _text(compound.find("includes")).strip()
+    if not include and location is not None:
+        include = include_path(location.get("file", ""))
+    return CppClass(
+        qualname=qualname,
+        name=parts[-1],
+        kind=kind,
+        refid=compound.get("id", ""),
+        template_params=_template_params(compound.find("templateparamlist")),
+        bases=bases,
+        include=include_path(include) if include else "",
+        brief=description(compound.find("briefdescription")),
+        detail=description(compound.find("detaileddescription")),
+        members=members,
+        inner_classes=inner,
+    )
+
+
+def class_aliases(namespace: CppClass) -> dict[str, list[str]]:
+    """The dimension aliases of a namespace by class refid: {SurfaceMesh: [SurfaceMesh3D]}."""
+    aliases: dict[str, list[str]] = {}
+    for member in namespace.members:
+        if member.kind == "typedef" and member.alias_of:
+            aliases.setdefault(member.alias_of, []).append(member.name)
+    return {refid: sorted(names) for refid, names in aliases.items()}
+
+
+# --- signatures -------------------------------------------------------------------------
+
+SIGNATURE_WIDTH = 88
+
+
+def _qualifiers(args: str) -> str:
+    """What follows the parameter list of an argsstring: ` const`, ` override`, ` = 0`."""
+    depth = 0
+    for index, char in enumerate(args):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                rest = args[index + 1 :].strip()
+                rest = re.sub(r"=\s*0$", "= 0", rest)
+                rest = re.sub(r"=\s*default$", "= default", rest)
+                return f" {rest}" if rest else ""
+    return ""
+
+
+def signature(member: Member) -> str:
+    """The C++ declaration of a member, for a cpp fence."""
+    lines = [f"template < {', '.join(member.template_params)} >"] if member.template_params else []
+    if member.kind == "function":
+        prefix = [
+            word
+            for word, present in (
+                ("static", member.static),
+                ("virtual", member.virtual),
+                ("explicit", member.explicit),
+                ("constexpr", member.constexpr),
+            )
+            if present
+        ]
+        head = " ".join([*prefix, *([member.type] if member.type else []), member.name])
+        params = [param.text() for param in member.params]
+        if params and params != ["void"]:
+            line = f"{head}( {', '.join(params)} ){_qualifiers(member.args)}"
+            if len(line) > SIGNATURE_WIDTH:
+                body = ",\n".join(f"    {param}" for param in params)
+                line = f"{head}(\n{body} ){_qualifiers(member.args)}"
+        else:
+            line = f"{head}(){_qualifiers(member.args)}"
+        lines.append(line)
+    elif member.kind == "typedef":
+        if member.args:  # a function type: keep the declaration as written
+            lines.append(member.definition.replace(member.qualname, member.name))
+        else:
+            lines.append(f"using {member.name} = {member.type}")
+    elif member.kind == "enum":
+        line = f"enum {'class ' if member.strong else ''}{member.name}"
+        lines.append(f"{line} : {member.type}" if member.type else line)
+    else:
+        words = [word for word, present in (("static", member.static), ("constexpr", member.constexpr)) if present]
+        line = " ".join([*words, member.type, member.name])
+        if member.initializer:
+            separator = " " if member.initializer.startswith("=") else ""
+            line += separator + member.initializer
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def class_declaration(cls: CppClass) -> str:
+    """The include and declaration of a class, for a cpp fence."""
+    lines = [f"#include <{cls.include}>", ""] if cls.include else []
+    if cls.template_params:
+        lines.append(f"template < {', '.join(cls.template_params)} >")
+    lines.append(f"{cls.kind} {cls.name}")
+    for index, base in enumerate(cls.bases):
+        lead = "    : " if index == 0 else "      "
+        tail = "," if index < len(cls.bases) - 1 else ""
+        lines.append(f"{lead}public {'virtual ' if base.virtual else ''}{base.name}{tail}")
+    return "\n".join(lines)
+
+
+# --- pages ----------------------------------------------------------------------------
+
+CLASS_GROUPS = ("Types", "Constructors", "Static functions", "Methods", "Attributes")
+NAMESPACE_GROUPS = ("Types", "Functions", "Constants")
+
+
+def member_group(member: Member, class_name: str | None) -> str:
+    """The section of a member on its page."""
+    if member.kind in ("typedef", "enum"):
+        return "Types"
+    if class_name is None:
+        return "Functions" if member.kind == "function" else "Constants"
+    if member.kind == "variable":
+        return "Attributes"
+    if member.name == strip_template_args(class_name):
+        return "Constructors"
+    return "Static functions" if member.static else "Methods"
+
+
+def heading_text(name: str) -> str:
+    """A symbol name as heading text. render.heading writes a name holding `*` in raw
+    HTML, escaping it there; the others are Markdown, escaped here."""
+    if "*" in name:
+        return name
+    return name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def cpp_anchor(qualname: str) -> str:
+    """The HTML id of a C++ symbol: geode::SurfaceMesh::create -> geode.SurfaceMesh.create."""
+    return render.anchor_id(".".join(split_qualname(qualname)))
+
+
+def page_slug(qualname: str) -> str:
+    """The page name of a class, the geode namespace left out."""
+    parts = split_qualname(qualname)
+    if parts[0] == "geode":
+        parts = parts[1:]
+    slug = re.sub(r"[^A-Za-z0-9_]+", "-", "-".join(parts))
+    return slug.strip("-")
+
+
+class Anchors:
+    """Unique anchors of a page."""
+
+    def __init__(self) -> None:
+        self.used: set[str] = set()
+
+    def __call__(self, anchor: str) -> str:
+        candidate, count = anchor, 1
+        while candidate in self.used:
+            count += 1
+            candidate = f"{anchor}-{count}"
+        self.used.add(candidate)
+        return candidate
+
+
+def _member_sections(members: list[Member], level: int, anchors: Anchors) -> list[str]:
+    """Members by name, the overloads of a name under one heading."""
+    by_name: dict[str, list[Member]] = {}
+    for member in members:
+        by_name.setdefault(member.name, []).append(member)
+    parts = []
+    for name, overloads in by_name.items():
+        parts.append(render.heading(level, heading_text(name), anchors(cpp_anchor(overloads[0].qualname))))
+        texts = [_member_text(member) for member in overloads]
+        if len(set(texts)) == 1:
+            parts.append(render._fence("\n\n".join(signature(member) for member in overloads), "cpp"))
+            if texts[0]:
+                parts.append(texts[0])
+        else:
+            for member, text in zip(overloads, texts, strict=True):
+                parts.append(render._fence(signature(member), "cpp"))
+                if text:
+                    parts.append(text)
+    return parts
+
+
+def _member_text(member: Member) -> str:
+    parts = [part for part in (member.brief, member.detail) if part]
+    if member.values:
+        values = []
+        for value in member.values:
+            label = code_span(f"{value.name} {value.initializer}".strip())
+            values.append(f"- {label}: {value.brief}" if value.brief else f"- {label}")
+        parts.append("\n".join(values))
+    return "\n\n".join(parts)
+
+
+def _base_target(base: str, scope: list[str]) -> str:
+    """The qualified name a base names, looked up from the enclosing scopes."""
+    name = strip_template_args(base)
+    if name.startswith("geode::") or not scope:
+        return name
+    return "::".join([*scope, name])
+
+
+def render_class_page(
+    cls: CppClass,
+    *,
+    package_title: str,
+    package_link: str,
+    aliases: list[str],
+    nested: dict[str, tuple[str, CppClass]],
+) -> str:
+    """The page of a class: declaration, bases, description, then its public members by
+    group. Links to other classes are placeholders, resolved by resolve_links."""
+    anchors = Anchors()
+    parts = [render.heading(1, heading_text(cls.name), anchors(cpp_anchor(cls.qualname)))]
+    parts.append(render._fence(class_declaration(cls), "cpp"))
+    facts = [f"Module: [{package_title}]({package_link})"]
+    scope = split_qualname(cls.qualname)[:-1]
+    if cls.bases:
+        facts.append(
+            "Bases: "
+            + ", ".join(render.link_placeholder(_base_target(base.name, scope), base.name) for base in cls.bases)
+        )
+    if aliases:
+        facts.append("Aliases: " + ", ".join(code_span(alias) for alias in aliases))
+    parts.append("\n\n".join(facts))
+    for text in (cls.brief, cls.detail):
+        if text:
+            parts.append(text)
+    for group in CLASS_GROUPS:
+        members = [member for member in cls.members if member_group(member, cls.name) == group]
+        if members:
+            parts.append(f"## {group}")
+            parts += _member_sections(members, 3, anchors)
+    inner = [nested[name] for name in cls.inner_classes if name in nested]
+    if inner:
+        parts.append("## Nested classes")
+        items = []
+        for link, inner_class in inner:
+            brief = f": {_first_paragraph(inner_class.brief)}" if inner_class.brief else ""
+            items.append(f"- [{code_span(inner_class.name)}]({link}){brief}")
+        parts.append("\n".join(items))
+    return "\n\n".join(parts) + "\n"
+
+
+def _first_paragraph(text: str) -> str:
+    return text.split("\n\n", 1)[0].replace("\n", " ")
+
+
+def resolve_links(markdown: str, links: dict[str, str]) -> str:
+    """Resolve the class links of a page, looking a name up in the enclosing scopes:
+    geode::foo::Base, then geode::Base."""
+
+    def canonicalize(target: str) -> str:
+        parts = split_qualname(target)
+        for start in range(len(parts) - 2, -1, -1):
+            candidate = "::".join([*parts[:start], parts[-1]])
+            if candidate in links:
+                return candidate
+        return target
+
+    return render.resolve_links(markdown, links, canonicalize)
+
+
+# --- packages ---------------------------------------------------------------------------
+
+# A built page weighs about 4 times its Markdown: a namespace page larger than this is
+# split into one page per header directory.
+SPLIT_BYTES = 150_000
+
+
+@dataclass
+class Page:
+    path: Path
+    link: str
+    markdown: str
+    title: str = ""
+
+
+@dataclass
+class Package:
+    """The parsed headers of a package."""
+
+    module: Module
+    version: str
+    classes: list[CppClass]
+    namespaces: list[CppClass]
+
+    @property
+    def link(self) -> str:
+        return f"{CPP_LINK}/{self.module.name}"
+
+
+def load_xml(xml_dir: Path) -> tuple[list[CppClass], list[CppClass]]:
+    """The documented classes and namespaces of a Doxygen XML output."""
+    index = ET.parse(xml_dir / "index.xml").getroot()
+    classes, namespaces = [], []
+    for compound in index.findall("compound"):
+        if compound.get("kind") not in CLASS_KINDS and compound.get("kind") != "namespace":
+            continue
+        root = ET.parse(xml_dir / f"{compound.get('refid')}.xml").getroot()
+        for element in root.findall("compounddef"):
+            parsed = parse_compound(element)
+            if parsed is None:
+                continue
+            (namespaces if parsed.kind == "namespace" else classes).append(parsed)
+    classes.sort(key=lambda cls: (strip_template_args(cls.qualname).lower(), "<" in cls.qualname, cls.qualname))
+    namespaces.sort(key=lambda namespace: namespace.qualname)
+    return classes, namespaces
+
+
+def header_group(header: str) -> str:
+    """The directory of a header: geode/mesh/core/surface_mesh.hpp -> geode/mesh/core."""
+    return str(PurePosixPath(header).parent)
+
+
+def _slugs(package: Package) -> dict[str, str]:
+    """The page name of each class and namespace of a package, unique without case."""
+    taken: set[str] = set()
+    slugs = {}
+    names = [
+        (namespace.qualname, "namespace-" + re.sub(r"[^A-Za-z0-9_]+", "-", "-".join(split_qualname(namespace.qualname))))
+        for namespace in package.namespaces
+    ]
+    names += [(cls.qualname, page_slug(cls.qualname)) for cls in package.classes]
+    for qualname, slug in names:
+        candidate, count = slug or "index-page", 1
+        while candidate.lower() in taken:
+            count += 1
+            candidate = f"{slug}-{count}"
+        taken.add(candidate.lower())
+        slugs[qualname] = candidate
+    return slugs
+
+
+def _summary(cls: CppClass) -> str:
+    text = cls.brief or cls.detail
+    return f": {_first_paragraph(text)}" if text else ""
+
+
+def render_namespace(
+    namespace: CppClass, members: list[Member], package: Package, title: str, anchors: Anchors
+) -> str:
+    """The members of a namespace by header, then by group."""
+    parts = [render.heading(1, heading_text(title), anchors(cpp_anchor(namespace.qualname)))]
+    parts.append(
+        f"Module: [{package.module.title}]({package.link})\n\n"
+        f"The free functions, types and constants of the namespace {code_span(namespace.qualname)}, "
+        "by header."
+    )
+    by_header: dict[str, list[Member]] = {}
+    for member in members:
+        by_header.setdefault(member.header, []).append(member)
+    for header in sorted(by_header):
+        parts.append(render.heading(2, header, anchors(render.anchor_id(header))))
+        parts.append(render._fence(f"#include <{header}>", "cpp"))
+        for group in NAMESPACE_GROUPS:
+            in_group = [member for member in by_header[header] if member_group(member, None) == group]
+            parts += _member_sections(in_group, 3, anchors)
+    return "\n\n".join(parts) + "\n"
+
+
+def namespace_pages(package: Package, namespace: CppClass, slug: str, alias_refids: set[str]) -> list[Page]:
+    """The page of the free members of a namespace, split by header directory when large."""
+    members = [member for member in namespace.members if member.alias_of not in alias_refids]
+    if not members:
+        return []
+    base = CPP_DIR / package.module.name
+    link = f"{package.link}/{slug}"
+    title = f"Namespace {namespace.qualname}"
+    markdown = render_namespace(namespace, members, package, title, Anchors())
+    if len(markdown.encode()) <= SPLIT_BYTES:
+        return [Page(base / f"{slug}.md", link, markdown, namespace.qualname)]
+    pages = []
+    for group in sorted({header_group(member.header) for member in members}):
+        in_group = [member for member in members if header_group(member.header) == group]
+        group_slug = f"{slug}-{re.sub(r'[^A-Za-z0-9_]+', '-', group.removeprefix('geode/'))}"
+        group_title = f"{title}: {group}"
+        pages.append(
+            Page(
+                base / f"{group_slug}.md",
+                f"{package.link}/{group_slug}",
+                render_namespace(namespace, in_group, package, group_title, Anchors()),
+                f"{namespace.qualname} ({group})",
+            )
+        )
+    return pages
+
+
+def render_package(package: Package) -> tuple[list[Page], dict[str, dict]]:
+    """The pages of a package and the entries of its classes in the cpp index."""
+    module = package.module
+    slugs = _slugs(package)
+    base = CPP_DIR / module.name
+    by_qualname = {cls.qualname: cls for cls in package.classes}
+    links = {cls.qualname: f"{package.link}/{slugs[cls.qualname]}" for cls in package.classes}
+    aliases: dict[str, list[str]] = {}
+    for namespace in package.namespaces:
+        for refid, names in class_aliases(namespace).items():
+            aliases.setdefault(refid, []).extend(names)
+    refids = {cls.refid for cls in package.classes}
+    alias_refids = {refid for refid in aliases if refid in refids}
+
+    pages, entries = [], {}
+    for cls in package.classes:
+        nested = {name: (links[name], by_qualname[name]) for name in cls.inner_classes if name in by_qualname}
+        markdown = render_class_page(
+            cls,
+            package_title=module.title,
+            package_link=package.link,
+            aliases=aliases.get(cls.refid, []),
+            nested=nested,
+        )
+        pages.append(Page(base / f"{slugs[cls.qualname]}.md", links[cls.qualname], markdown, cls.name))
+        entries[cls.qualname] = {"name": cls.name, "package": module.name, "link": links[cls.qualname]}
+
+    namespace_links = []
+    for namespace in package.namespaces:
+        found = namespace_pages(package, namespace, slugs[namespace.qualname], alias_refids)
+        pages += found
+        namespace_links += [(page.title, page.link) for page in found]
+
+    top_level = [cls for cls in package.classes if "::".join(split_qualname(cls.qualname)[:-1]) not in by_qualname]
+    pages.insert(0, render_index(package, top_level, links, namespace_links))
+    return pages, entries
+
+
+FREE_FUNCTIONS_ANCHOR = "free-functions"
+
+
+def group_anchor(group: str) -> str:
+    """The anchor of the classes of a header directory on the package page."""
+    return "classes-" + render.anchor_id(group)
+
+
+def render_index(
+    package: Package, classes: list[CppClass], links: dict[str, str], namespace_links: list[tuple[str, str]]
+) -> Page:
+    """The index page of a package: its namespaces, then its classes by header directory."""
+    module = package.module
+    anchors = Anchors()
+    # The right-hand outline lists the header directories too
+    parts = [
+        "---\noutline: [2, 3]\n---",
+        f"# {module.title}",
+        f"Generated from the C++ headers of {module.name} {package.version}.",
+    ]
+    if namespace_links:
+        parts.append(render.heading(2, "Free functions", anchors(FREE_FUNCTIONS_ANCHOR)))
+        parts.append("\n".join(f"- [{code_span(title)}]({link})" for title, link in namespace_links))
+    if classes:
+        parts.append(render.heading(2, "Classes", anchors("classes")))
+        groups: dict[str, list[CppClass]] = {}
+        for cls in classes:
+            groups.setdefault(header_group(cls.include), []).append(cls)
+        for group in sorted(groups):
+            parts.append(render.heading(3, group, anchors(group_anchor(group))))
+            parts.append(
+                "\n".join(
+                    f"- [{code_span(cls.name)}]({links[cls.qualname]}){_summary(cls)}" for cls in groups[group]
+                )
+            )
+    return Page(CPP_DIR / f"{module.name}.md", package.link, "\n\n".join(parts) + "\n", module.title)
+
+
+# --- main -------------------------------------------------------------------------------
+
+
+def clean_outputs() -> None:
+    """Remove the pages of a previous run; keep the committed landing page."""
+    for child in CPP_DIR.glob("*"):
+        if child.name == "index.md":
+            continue
+        shutil.rmtree(child) if child.is_dir() else child.unlink()
+
+
+def write_json(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def sidebar(packages: list[Package]) -> list[dict]:
+    """The sidebar fragment: one group per section, one item per package, linked to its
+    index page, which lists its classes.
+
+    The classes are not in the sidebar: VitePress writes the whole sidebar into every
+    page of the site. Listing the 1,100 classes made each page about 600 kB heavier
+    (883 MB built); even their 140 header directories added 82 MB (297 MB built, against
+    215 MB without them)."""
+    sections = versions.load_sections()
+    groups = []
+    for key, title in sections.items():
+        items = [
+            {"text": package.module.title, "link": package.link}
+            for package in packages
+            if package.module.section == key
+        ]
+        if items:
+            groups.append({"text": title, "collapsed": False, "items": items})
+    return groups
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    start = time.monotonic()
+    modules = [module for module in versions.load_modules() if module.section != "vease"]
+    entries, entries_web = versions.fetch_versions()
+    resolved, skipped = versions.resolve_versions(modules, entries, entries_web)
+    for name in skipped:
+        log.warning("%s: not in the Versions files, skipped", name)
+
+    includes: dict[str, Path] = {}
+    for module in modules:
+        if module.name not in resolved:
+            continue
+        repo = versions.repo_of(module.name, entries)
+        if repo is None:
+            log.warning("%s: no repository in versions.json, skipped", module.name)
+            continue
+        try:
+            include_dir = fetch_headers(module.name, repo, resolved[module.name])
+        except (subprocess.CalledProcessError, OSError, tarfile.TarError) as error:
+            detail = getattr(error, "stderr", "") or error
+            log.warning("%s: cannot fetch the headers (%s), skipped", module.name, str(detail).strip())
+            continue
+        if include_dir is not None:
+            includes[module.name] = include_dir
+    if not includes:
+        log.error("no package could be fetched")
+        return 1
+    log.info("fetched %d packages in %.1fs", len(includes), time.monotonic() - start)
+
+    # The helper macros of OpenGeode are defined in its headers, and used by all modules
+    macros = sorted({macro for include_dir in includes.values() for macro in function_macros(include_dir)})
+    packages = []
+    for module in modules:
+        if module.name not in includes:
+            continue
+        doxygen_start = time.monotonic()
+        try:
+            xml_dir = run_doxygen(module.name, includes[module.name], macros)
+        except subprocess.CalledProcessError as error:
+            log.warning("%s: Doxygen failed (%s), skipped", module.name, error.stderr.strip())
+            continue
+        classes, namespaces = load_xml(xml_dir)
+        packages.append(Package(module, resolved[module.name], classes, namespaces))
+        log.info(
+            "%s: %d classes, %d namespaces (Doxygen %.1fs)",
+            module.name,
+            len(classes),
+            len(namespaces),
+            time.monotonic() - doxygen_start,
+        )
+    if not packages:
+        log.error("no package could be documented")
+        return 1
+
+    clean_outputs()
+    pages_of, index = {}, {}
+    for package in packages:
+        pages_of[package.module.name], entries_of = render_package(package)
+        for qualname, entry in entries_of.items():
+            if qualname in index:
+                log.warning("%s: also in %s, indexed there", qualname, index[qualname]["package"])
+                continue
+            index[qualname] = entry
+
+    # Links between classes of all packages (bases), by qualified name
+    links: dict[str, str] = {}
+    for qualname, entry in index.items():
+        links.setdefault(strip_template_args(qualname), entry["link"])
+    count, total = 0, 0
+    for package in packages:
+        for page in pages_of[package.module.name]:
+            markdown = resolve_links(page.markdown, links)
+            page.path.parent.mkdir(parents=True, exist_ok=True)
+            page.path.write_text(markdown)
+            count += 1
+            total += len(markdown.encode())
+
+    write_json(CPP_DIR / "sidebar.json", sidebar(packages))
+    write_json(INDEX_FILE, dict(sorted(index.items())))
+    log.info(
+        "wrote %d pages (%d kB) and %d classes of %d packages in %.1fs",
+        count,
+        total // 1000,
+        len(index),
+        len(packages),
+        time.monotonic() - start,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

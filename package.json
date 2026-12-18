@@ -9,7 +9,9 @@
     "docs:build": "vitepress build",
     "docs:preview": "vitepress preview",
     "reference:python": "uv run --project scripts/reference scripts/reference/python_ref.py",
-    "reference:vease": "uv run --project scripts/reference scripts/reference/vease_routes.py"
+    "reference:vease": "uv run --project scripts/reference scripts/reference/vease_routes.py",
+    "reference:cpp": "uv run --project scripts/reference scripts/reference/cpp_ref.py",
+    "reference:crosslink": "uv run --project scripts/reference scripts/reference/crosslink.py"
   },
   "devDependencies": {
     "@geode/style": "^1.0.0",

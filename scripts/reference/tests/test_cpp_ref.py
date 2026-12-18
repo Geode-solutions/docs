@@ -1,0 +1,637 @@
+import io
+import re
+import tarfile
+import textwrap
+import xml.etree.ElementTree as ET
+
+import pytest
+
+import cpp_ref
+import render
+
+# --- release assets -----------------------------------------------------------
+
+
+def test_select_asset_prefers_the_public_ubuntu_archive():
+    names = [
+        "Lib-1.0.0-rhel.tar.gz",
+        "Lib-1.0.0-ubuntu-private.tar.gz",
+        "Lib-1.0.0-ubuntu.tar.gz",
+        "Lib-1.0.0-win64.zip",
+        "lib-1.0.0-cp314-cp314-manylinux_2_28_x86_64.whl",
+    ]
+    assert cpp_ref.select_asset(names) == "Lib-1.0.0-ubuntu.tar.gz"
+
+
+def test_select_asset_falls_back_to_the_private_ubuntu_archive():
+    names = ["Lib-1.0.0-rhel-private.tar.gz", "Lib-1.0.0-ubuntu-private.tar.gz", "Lib-1.0.0-win64-private.zip"]
+    assert cpp_ref.select_asset(names) == "Lib-1.0.0-ubuntu-private.tar.gz"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        [],
+        ["Lib-1.0.0-rhel.tar.gz", "Lib-1.0.0-win64.zip"],
+        ["lib-1.0.0-cp314-cp314-manylinux_2_28_x86_64.whl"],
+    ],
+)
+def test_select_asset_without_an_ubuntu_archive_is_none(names):
+    assert cpp_ref.select_asset(names) is None
+
+
+# --- header extraction ------------------------------------------------------------
+
+
+def make_tarball(path, members):
+    """A gzipped tarball of (name, content | None for a directory | ('link', target))."""
+    with tarfile.open(path, "w:gz") as tar:
+        for name, content in members:
+            info = tarfile.TarInfo(name)
+            if content is None:
+                info.type = tarfile.DIRTYPE
+                tar.addfile(info)
+            elif isinstance(content, tuple):
+                info.type = tarfile.SYMTYPE
+                info.linkname = content[1]
+                tar.addfile(info)
+            else:
+                data = content.encode()
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+def test_extract_headers_keeps_only_the_geode_headers(tmp_path):
+    tarball = make_tarball(
+        tmp_path / "Lib-1.0.0-ubuntu.tar.gz",
+        [
+            ("Lib-1.0.0-ubuntu/", None),
+            ("Lib-1.0.0-ubuntu/LICENSE", "license"),
+            ("Lib-1.0.0-ubuntu/include/", None),
+            ("Lib-1.0.0-ubuntu/include/absl/base.h", "absl"),
+            ("Lib-1.0.0-ubuntu/include/geode/", None),
+            ("Lib-1.0.0-ubuntu/include/geode/mesh/", None),
+            ("Lib-1.0.0-ubuntu/include/geode/mesh/surface.hpp", "surface"),
+            ("Lib-1.0.0-ubuntu/include/geode/basic/types.hpp", "types"),
+            ("Lib-1.0.0-ubuntu/lib/libgeode.so", "binary"),
+        ],
+    )
+    dest = tmp_path / "out" / "include"
+    count = cpp_ref.extract_headers(tarball, dest)
+    assert count == 2
+    assert (dest / "geode/mesh/surface.hpp").read_text() == "surface"
+    assert (dest / "geode/basic/types.hpp").read_text() == "types"
+    found = sorted(p.relative_to(tmp_path / "out").as_posix() for p in (tmp_path / "out").rglob("*") if p.is_file())
+    assert found == ["include/geode/basic/types.hpp", "include/geode/mesh/surface.hpp"]
+
+
+def test_extract_headers_rejects_path_traversal_and_links(tmp_path):
+    tarball = make_tarball(
+        tmp_path / "evil.tar.gz",
+        [
+            ("Lib/include/geode/../../../escape.hpp", "escape"),
+            ("/abs/include/geode/abs.hpp", "absolute"),
+            ("Lib/include/geode/link.hpp", ("link", "/etc/passwd")),
+            ("Lib/include/geode/ok.hpp", "ok"),
+        ],
+    )
+    dest = tmp_path / "out" / "include"
+    assert cpp_ref.extract_headers(tarball, dest) == 1
+    assert (dest / "geode/ok.hpp").read_text() == "ok"
+    assert not (tmp_path / "escape.hpp").exists()
+    assert not (dest / "geode/link.hpp").exists()
+    assert not list(tmp_path.glob("**/abs.hpp"))
+
+
+def test_header_path_strips_the_archive_folder():
+    assert cpp_ref.header_path("Lib-1.0.0-ubuntu/include/geode/mesh/a.hpp") == "geode/mesh/a.hpp"
+    assert cpp_ref.header_path("Lib-1.0.0-ubuntu/include/absl/a.h") is None
+    assert cpp_ref.header_path("Lib-1.0.0-ubuntu/include/geode/") is None
+    assert cpp_ref.header_path("Lib/include/geode/../x.hpp") is None
+    assert cpp_ref.header_path("Lib/include/geode/a/../../x.hpp") is None
+
+
+# --- Doxygen configuration ------------------------------------------------------------
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(textwrap.dedent(text))
+    return path
+
+
+def test_export_macros_are_found_in_the_export_headers(tmp_path):
+    include = tmp_path / "include"
+    write(
+        include / "geode/mesh/opengeode_mesh_export.hpp",
+        """
+        #ifndef opengeode_mesh_api_H
+        #define opengeode_mesh_api_H
+        #  ifndef opengeode_mesh_api
+        #      define opengeode_mesh_api __attribute__((visibility("default")))
+        #  endif
+        """,
+    )
+    write(include / "geode/common/core/export.hpp", "#  define geode_common_core_api\n")
+    write(include / "geode/common/core/a.hpp", "class geode_common_core_api A {};\n")
+    assert cpp_ref.export_macros(include) == ["geode_common_core_api", "opengeode_mesh_api"]
+
+
+def test_function_macros_are_found_with_their_names(tmp_path):
+    include = tmp_path / "include"
+    write(
+        include / "geode/basic/common.hpp",
+        """
+        #define OPENGEODE_DISABLE_COPY( Class ) \\
+        public: \\
+            Class( const Class & ) = delete
+        #  define BITSERY_WRITE( Mesh ) x
+        #define NOT_A_FUNCTION 1
+        """,
+    )
+    assert cpp_ref.function_macros(include) == ["BITSERY_WRITE", "OPENGEODE_DISABLE_COPY"]
+
+
+def test_predefined_empties_export_and_unknown_macros_and_expands_the_helpers():
+    predefined = cpp_ref.predefined(["opengeode_mesh_api"], ["BITSERY_WRITE", "ALIAS_2D_AND_3D"])
+    assert "opengeode_mesh_api=" in predefined
+    assert "BITSERY_WRITE(...)=" in predefined
+    assert "ALIAS_2D_AND_3D(Class)=using Class##2D = Class< 2 >; using Class##3D = Class< 3 >" in predefined
+    assert "OPENGEODE_DISABLE_COPY(Class)=public:" in predefined
+    assert "IMPLEMENTATION_MEMBER(impl)=" in predefined
+    # A helper macro is never also emptied
+    assert not any(entry.startswith("ALIAS_2D_AND_3D(...)") for entry in predefined)
+
+
+def test_doxyfile_fills_every_value():
+    template = (cpp_ref.DOXYFILE_IN).read_text()
+    text = cpp_ref.doxyfile(
+        template,
+        project="opengeode-core",
+        input_dir="/cache/cpp/opengeode-core/include/geode",
+        output_dir="/cache/cpp/opengeode-core/doxygen",
+        strip="/cache/cpp/opengeode-core/include",
+        predefined=["a_api=", "ALIAS_2D(Class)=using Class##2D = Class< 2 >"],
+    )
+    assert "@" not in text
+    assert 'INPUT                  = "/cache/cpp/opengeode-core/include/geode"' in text
+    assert '"ALIAS_2D(Class)=using Class##2D = Class< 2 >"' in text
+    for setting in (
+        "GENERATE_XML           = YES",
+        "GENERATE_HTML          = NO",
+        "EXTRACT_ALL            = NO",
+        "EXTRACT_PRIVATE        = NO",
+        "HIDE_UNDOC_MEMBERS     = NO",
+        "MACRO_EXPANSION        = YES",
+        "EXPAND_ONLY_PREDEF     = YES",
+    ):
+        assert setting in text
+    assert "*/internal/* */detail/*" in text
+    assert "*::internal::* *::detail::* *::detail *::internal" in text
+
+
+# --- Doxygen XML ------------------------------------------------------------------------
+
+CLASS_XML = """\
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen version="1.15.0">
+  <compounddef id="classgeode_1_1SurfaceMesh" kind="class" language="C++" prot="public">
+    <compoundname>geode::SurfaceMesh</compoundname>
+    <basecompoundref refid="classgeode_1_1VertexSet" prot="public" virt="non-virtual">geode::VertexSet</basecompoundref>
+    <basecompoundref prot="public" virt="non-virtual">CoordinateReferenceSystemManagers&lt; dimension &gt;</basecompoundref>
+    <basecompoundref prot="private" virt="non-virtual">Hidden</basecompoundref>
+    <innerclass refid="classgeode_1_1SurfaceMesh_1_1Impl" prot="private">geode::SurfaceMesh::Impl</innerclass>
+    <innerclass refid="structgeode_1_1SurfaceMesh_1_1Info" prot="public">geode::SurfaceMesh::Info</innerclass>
+    <includes refid="surface__mesh_8hpp" local="no">geode/mesh/core/surface_mesh.hpp</includes>
+    <templateparamlist>
+      <param>
+        <type>index_t</type>
+        <declname>dimension</declname>
+        <defname>dimension</defname>
+      </param>
+    </templateparamlist>
+    <sectiondef kind="public-type">
+      <memberdef kind="typedef" id="t1" prot="public" static="no">
+        <type><ref refid="classgeode_1_1SurfaceMeshBuilder" kindref="compound">SurfaceMeshBuilder</ref>&lt; dimension &gt;</type>
+        <definition>using geode::SurfaceMesh&lt; dimension &gt;::Builder =  SurfaceMeshBuilder&lt; dimension &gt;</definition>
+        <argsstring></argsstring>
+        <name>Builder</name>
+        <qualifiedname>geode::SurfaceMesh::Builder</qualifiedname>
+        <briefdescription><para>The builder type. </para></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="170"/>
+      </memberdef>
+      <memberdef kind="enum" id="e1" prot="public" static="no" strong="yes">
+        <type></type>
+        <name>Kind</name>
+        <qualifiedname>geode::SurfaceMesh::Kind</qualifiedname>
+        <enumvalue id="e1a" prot="public">
+          <name>polygonal</name>
+          <briefdescription><para>Any polygon. </para></briefdescription>
+          <detaileddescription></detaileddescription>
+        </enumvalue>
+        <enumvalue id="e1b" prot="public">
+          <name>triangulated</name>
+          <initializer>= 3</initializer>
+          <briefdescription></briefdescription>
+          <detaileddescription></detaileddescription>
+        </enumvalue>
+        <briefdescription><para>Kinds of surfaces. </para></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="175"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-func">
+      <memberdef kind="function" id="f1" prot="public" static="no" const="no" explicit="yes" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>geode::SurfaceMesh&lt; dimension &gt;::SurfaceMesh</definition>
+        <argsstring>(index_t nb)</argsstring>
+        <name>SurfaceMesh</name>
+        <qualifiedname>geode::SurfaceMesh::SurfaceMesh</qualifiedname>
+        <param><type>index_t</type><declname>nb</declname></param>
+        <briefdescription></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="180"/>
+      </memberdef>
+      <memberdef kind="function" id="f2" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type></type>
+        <definition>geode::SurfaceMesh&lt; dimension &gt;::~SurfaceMesh</definition>
+        <argsstring>()</argsstring>
+        <name>~SurfaceMesh</name>
+        <qualifiedname>geode::SurfaceMesh::~SurfaceMesh</qualifiedname>
+        <briefdescription></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="181"/>
+      </memberdef>
+      <memberdef kind="function" id="f3" prot="public" static="no" const="yes" explicit="no" inline="no" virt="virtual">
+        <templateparamlist>
+          <param><type>typename</type><declname>T</declname><defname>T</defname></param>
+        </templateparamlist>
+        <type>index_t</type>
+        <definition>index_t geode::SurfaceMesh&lt; dimension &gt;::polygon_vertex</definition>
+        <argsstring>(const PolygonVertex &amp;polygon_vertex, T value={}) const</argsstring>
+        <name>polygon_vertex</name>
+        <qualifiedname>geode::SurfaceMesh::polygon_vertex</qualifiedname>
+        <param>
+          <type>const <ref refid="structgeode_1_1PolygonVertex" kindref="compound">PolygonVertex</ref> &amp;</type>
+          <declname>polygon_vertex</declname>
+        </param>
+        <param><type>T</type><declname>value</declname><defval>{}</defval></param>
+        <briefdescription>
+<para>Return the index in the mesh of a local vertex in a polygon. </para>
+        </briefdescription>
+        <detaileddescription>
+<para>Uses <computeroutput>a&lt;b&gt;</computeroutput> and {{ braces }}.</para>
+<para><parameterlist kind="param"><parameteritem>
+<parameternamelist><parametername direction="in">polygon_vertex</parametername></parameternamelist>
+<parameterdescription><para>Local index of vertex in polygon </para></parameterdescription>
+</parameteritem></parameterlist>
+<simplesect kind="return"><para>the vertex index</para></simplesect></para>
+        </detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="213"/>
+      </memberdef>
+      <memberdef kind="function" id="f4" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type><ref refid="classgeode_1_1SurfaceMesh" kindref="compound">SurfaceMesh</ref> &amp;</type>
+        <definition>SurfaceMesh &amp; geode::SurfaceMesh::operator=</definition>
+        <argsstring>(const SurfaceMesh &amp;)=delete</argsstring>
+        <name>operator=</name>
+        <qualifiedname>geode::SurfaceMesh::operator=</qualifiedname>
+        <briefdescription></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="190"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="public-static-func">
+      <memberdef kind="function" id="f5" prot="public" static="yes" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>std::unique_ptr&lt; SurfaceMesh&lt; dimension &gt; &gt;</type>
+        <definition>static std::unique_ptr&lt; SurfaceMesh&lt; dimension &gt; &gt; geode::SurfaceMesh::create</definition>
+        <argsstring>()</argsstring>
+        <name>create</name>
+        <qualifiedname>geode::SurfaceMesh::create</qualifiedname>
+        <briefdescription><para>Create a new <ref refid="classgeode_1_1SurfaceMesh" kindref="compound">SurfaceMesh</ref> using default data structure. </para></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="182"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="protected-func">
+      <memberdef kind="function" id="f6" prot="protected" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>void</type>
+        <definition>void geode::SurfaceMesh::set_polygon</definition>
+        <argsstring>()</argsstring>
+        <name>set_polygon</name>
+        <qualifiedname>geode::SurfaceMesh::set_polygon</qualifiedname>
+        <briefdescription></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="300"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="private-attrib">
+      <memberdef kind="variable" id="v1" prot="private" static="no" mutable="no">
+        <type>PImpl&lt; Impl &gt;</type>
+        <definition>PImpl&lt; Impl &gt; geode::SurfaceMesh::impl_</definition>
+        <argsstring></argsstring>
+        <name>impl_</name>
+        <qualifiedname>geode::SurfaceMesh::impl_</qualifiedname>
+        <briefdescription></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="400"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription></briefdescription>
+    <detaileddescription>
+<para>This class represents a Surface made up with polygons. </para>
+    </detaileddescription>
+    <location file="geode/mesh/core/surface_mesh.hpp" line="160"/>
+  </compounddef>
+</doxygen>
+"""
+
+NAMESPACE_XML = """\
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen version="1.15.0">
+  <compounddef id="namespacegeode" kind="namespace" language="C++">
+    <compoundname>geode</compoundname>
+    <innerclass refid="classgeode_1_1SurfaceMesh" prot="public">geode::SurfaceMesh</innerclass>
+    <innernamespace refid="namespacegeode_1_1internal">geode::internal</innernamespace>
+    <sectiondef kind="typedef">
+      <memberdef kind="typedef" id="a3" prot="public" static="no">
+        <type><ref refid="classgeode_1_1SurfaceMesh" kindref="compound">SurfaceMesh</ref>&lt; 3 &gt;</type>
+        <definition>typedef SurfaceMesh&lt; 3 &gt; geode::SurfaceMesh3D =   SurfaceMesh &lt; 3 &gt;</definition>
+        <argsstring></argsstring>
+        <name>SurfaceMesh3D</name>
+        <qualifiedname>geode::SurfaceMesh3D</qualifiedname>
+        <briefdescription></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/mesh/core/surface_mesh.hpp" line="535"/>
+      </memberdef>
+      <memberdef kind="typedef" id="a4" prot="public" static="no">
+        <type>unsigned int</type>
+        <definition>using geode::index_t = unsigned int</definition>
+        <argsstring></argsstring>
+        <name>index_t</name>
+        <qualifiedname>geode::index_t</qualifiedname>
+        <briefdescription></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/basic/types.hpp" line="30"/>
+      </memberdef>
+    </sectiondef>
+    <sectiondef kind="func">
+      <memberdef kind="function" id="n1" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>double</type>
+        <definition>double geode::polygon_area</definition>
+        <argsstring>(const Polygon2D &amp;polygon)</argsstring>
+        <name>polygon_area</name>
+        <qualifiedname>geode::polygon_area</qualifiedname>
+        <param><type>const Polygon2D &amp;</type><declname>polygon</declname></param>
+        <briefdescription><para>Area of a polygon. </para></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/geometry/mensuration.hpp" line="40"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription></briefdescription>
+    <detaileddescription></detaileddescription>
+    <location file="geode/basic/types.hpp" line="28"/>
+  </compounddef>
+</doxygen>
+"""
+
+INTERNAL_XML = """\
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<doxygen version="1.15.0">
+  <compounddef id="namespacegeode_1_1internal" kind="namespace" language="C++">
+    <compoundname>geode::internal</compoundname>
+    <sectiondef kind="func">
+      <memberdef kind="function" id="i1" prot="public" static="no" const="no" explicit="no" inline="no" virt="non-virtual">
+        <type>void</type>
+        <definition>void geode::internal::helper</definition>
+        <argsstring>()</argsstring>
+        <name>helper</name>
+        <qualifiedname>geode::internal::helper</qualifiedname>
+        <briefdescription></briefdescription>
+        <detaileddescription></detaileddescription>
+        <location file="geode/basic/internal/helper.hpp" line="10"/>
+      </memberdef>
+    </sectiondef>
+    <briefdescription></briefdescription>
+    <detaileddescription></detaileddescription>
+    <location file="geode/basic/internal/helper.hpp" line="8"/>
+  </compounddef>
+</doxygen>
+"""
+
+
+def parse(xml):
+    return cpp_ref.parse_compound(ET.fromstring(xml).find("compounddef"))
+
+
+def test_parse_class_name_template_bases_and_include():
+    cls = parse(CLASS_XML)
+    assert cls.kind == "class"
+    assert cls.qualname == "geode::SurfaceMesh"
+    assert cls.name == "SurfaceMesh"
+    assert cls.template_params == ["index_t dimension"]
+    assert [base.name for base in cls.bases] == ["geode::VertexSet", "CoordinateReferenceSystemManagers< dimension >"]
+    assert cls.include == "geode/mesh/core/surface_mesh.hpp"
+    assert cls.inner_classes == ["geode::SurfaceMesh::Info"]
+    assert "Surface made up with polygons" in cls.detail
+
+
+def test_parse_class_keeps_the_public_api_only():
+    cls = parse(CLASS_XML)
+    names = [member.name for member in cls.members]
+    # protected, private, PIMPL, destructor and deleted members are left out
+    assert names == ["Builder", "Kind", "SurfaceMesh", "polygon_vertex", "create"]
+
+
+def test_parse_member_function_signature_and_descriptions():
+    cls = parse(CLASS_XML)
+    function = next(member for member in cls.members if member.name == "polygon_vertex")
+    assert function.kind == "function"
+    assert function.brief == "Return the index in the mesh of a local vertex in a polygon."
+    assert cpp_ref.signature(function) == (
+        # Longer than SIGNATURE_WIDTH: one parameter per line
+        "template < typename T >\n"
+        "virtual index_t polygon_vertex(\n"
+        "    const PolygonVertex& polygon_vertex,\n"
+        "    T value = {} ) const"
+    )
+    detail = function.detail
+    assert "Uses `a<b>` and &#123;&#123; braces &#125;&#125;." in detail
+    assert "- `polygon_vertex`: Local index of vertex in polygon" in detail
+    assert "**Returns:** the vertex index" in detail
+
+
+def test_parse_constructor_and_static_function_groups():
+    cls = parse(CLASS_XML)
+    groups = {member.name: cpp_ref.member_group(member, cls.name) for member in cls.members}
+    assert groups == {
+        "Builder": "Types",
+        "Kind": "Types",
+        "SurfaceMesh": "Constructors",
+        "polygon_vertex": "Methods",
+        "create": "Static functions",
+    }
+    constructor = next(member for member in cls.members if member.name == "SurfaceMesh")
+    assert cpp_ref.signature(constructor) == "explicit SurfaceMesh( index_t nb )"
+    create = next(member for member in cls.members if member.name == "create")
+    assert cpp_ref.signature(create) == "static std::unique_ptr< SurfaceMesh< dimension > > create()"
+
+
+def test_parse_enum_values():
+    cls = parse(CLASS_XML)
+    kind = next(member for member in cls.members if member.name == "Kind")
+    assert kind.kind == "enum"
+    assert kind.strong
+    assert [(value.name, value.initializer, value.brief) for value in kind.values] == [
+        ("polygonal", "", "Any polygon."),
+        ("triangulated", "= 3", ""),
+    ]
+    assert cpp_ref.signature(kind) == "enum class Kind"
+
+
+def test_parse_typedef_signature():
+    cls = parse(CLASS_XML)
+    builder = next(member for member in cls.members if member.name == "Builder")
+    assert cpp_ref.signature(builder) == "using Builder = SurfaceMeshBuilder< dimension >"
+
+
+def test_internal_namespaces_and_their_members_are_skipped():
+    assert parse(INTERNAL_XML) is None
+    assert not cpp_ref.is_public_name("geode::internal::helper")
+    assert not cpp_ref.is_public_name("geode::detail::Foo")
+    assert not cpp_ref.is_public_name("geode::SurfaceMesh::Impl")
+    assert cpp_ref.is_public_name("geode::AttributeLinearInterpolationImpl")
+    assert cpp_ref.is_public_name("geode::SurfaceMesh")
+
+
+def test_namespace_aliases_of_a_class_are_found():
+    namespace = parse(NAMESPACE_XML)
+    assert namespace.kind == "namespace"
+    aliases = cpp_ref.class_aliases(namespace)
+    assert aliases == {"classgeode_1_1SurfaceMesh": ["SurfaceMesh3D"]}
+    function = next(member for member in namespace.members if member.name == "polygon_area")
+    assert function.header == "geode/geometry/mensuration.hpp"
+
+
+def test_split_qualname_ignores_scopes_inside_template_arguments():
+    assert cpp_ref.split_qualname("geode::A< geode::B< 2 > >::C") == ["geode", "A< geode::B< 2 > >", "C"]
+
+
+@pytest.mark.parametrize(
+    ("qualname", "expected"),
+    [
+        ("geode::SurfaceMesh", "SurfaceMesh"),
+        ("geode::SurfaceMesh::Info", "SurfaceMesh-Info"),
+        ("geode::GenericMeshAccessor< SurfaceMesh< dimension > >", "GenericMeshAccessor-SurfaceMesh-dimension"),
+        ("geode::io::Reader", "io-Reader"),
+    ],
+)
+def test_page_slug(qualname, expected):
+    assert cpp_ref.page_slug(qualname) == expected
+
+
+# --- class pages ------------------------------------------------------------------------
+
+
+def test_class_page_renders_declaration_bases_members_and_aliases():
+    cls = parse(CLASS_XML)
+    info = cpp_ref.CppClass(
+        qualname="geode::SurfaceMesh::Info", name="Info", kind="struct", refid="s", include=cls.include
+    )
+    links = {"geode::VertexSet": "/reference/cpp/opengeode-core/VertexSet"}
+    page = cpp_ref.render_class_page(
+        cls,
+        package_title="OpenGeode",
+        package_link="/reference/cpp/opengeode-core",
+        aliases=["SurfaceMesh2D", "SurfaceMesh3D"],
+        nested={"geode::SurfaceMesh::Info": ("/reference/cpp/opengeode-core/SurfaceMesh-Info", info)},
+    )
+    markdown = cpp_ref.resolve_links(page, links)
+    assert markdown.startswith("# SurfaceMesh {#geode.SurfaceMesh}\n")
+    assert (
+        "```cpp\n#include <geode/mesh/core/surface_mesh.hpp>\n\ntemplate < index_t dimension >\n"
+        "class SurfaceMesh\n    : public geode::VertexSet,\n"
+        "      public CoordinateReferenceSystemManagers< dimension >\n```"
+    ) in markdown
+    assert "Bases: [`geode::VertexSet`](/reference/cpp/opengeode-core/VertexSet), " in markdown
+    assert "`CoordinateReferenceSystemManagers< dimension >`" in markdown
+    assert "Aliases: `SurfaceMesh2D`, `SurfaceMesh3D`" in markdown
+    assert "## Types" in markdown
+    assert "## Constructors" in markdown
+    assert "## Static functions" in markdown
+    assert "## Methods" in markdown
+    assert markdown.index("## Constructors") < markdown.index("## Static functions") < markdown.index("## Methods")
+    assert "### polygon_vertex {#geode.SurfaceMesh.polygon_vertex}" in markdown
+    assert "- `polygonal`: Any polygon." in markdown
+    assert "[`Info`](/reference/cpp/opengeode-core/SurfaceMesh-Info)" in markdown
+    # Nothing reaches the Vue template parser unescaped outside fences
+    outside = re.sub(r"```cpp\n.*?\n```", "", markdown, flags=re.S)
+    outside = re.sub(r"`[^`]*`", "", outside)
+    assert "<" not in outside.replace("<code v-pre>", "").replace("</code>", "")
+    assert "{{" not in outside
+
+
+def test_class_page_anchors_are_unique():
+    cls = parse(CLASS_XML)
+    page = cpp_ref.render_class_page(cls, package_title="T", package_link="/l", aliases=[], nested={})
+    anchors = re.findall(r"\{#([^}]+)\}", page)
+    assert len(anchors) == len(set(anchors))
+
+
+def test_operator_names_are_escaped_in_headings():
+    assert cpp_ref.heading_text("operator<") == "operator&lt;"
+    # heading() writes a name holding `*` as raw HTML, escaped there
+    assert cpp_ref.heading_text("operator*") == "operator*"
+    assert render.heading(3, cpp_ref.heading_text("operator*"), "a").startswith('<h3 id="a" tabindex="-1">operator* ')
+    assert cpp_ref.heading_text("nb_polygons") == "nb_polygons"
+
+
+def test_passkey_members_are_left_out():
+    # PASSKEY( SurfaceMeshBuilder< dimension >, SurfaceMeshKey ): only the builder calls them
+    element = ET.fromstring(
+        """<memberdef kind="function" id="k" prot="public" static="no" virt="non-virtual">
+        <type>void</type><name>set_polygon_vertex</name>
+        <qualifiedname>geode::SurfaceMesh::set_polygon_vertex</qualifiedname>
+        <argsstring>(const PolygonVertex &amp;polygon_vertex, SurfaceMeshKey)</argsstring>
+        <param><type>const PolygonVertex &amp;</type><declname>polygon_vertex</declname></param>
+        <param><type>SurfaceMeshKey</type></param>
+        </memberdef>"""
+    )
+    assert cpp_ref.parse_member(element) is None
+
+
+def member_element(args, params, type_="void"):
+    xml_params = "".join(
+        f"<param><type>{t}</type>{f'<declname>{n}</declname>' if n else ''}</param>" for t, n in params
+    )
+    return ET.fromstring(
+        f"""<memberdef kind="function" id="k" prot="public" static="no" virt="non-virtual">
+        <type>{type_}</type><name>load</name><qualifiedname>geode::Faults::load</qualifiedname>
+        <argsstring>{args}</argsstring>{xml_params}</memberdef>"""
+    )
+
+
+def test_named_passkey_parameters_are_left_out_too():
+    element = member_element("(index_t id, FaultsBuilderKey key)", [("index_t", "id"), ("FaultsBuilderKey", "key")])
+    assert cpp_ref.parse_member(element) is None
+
+
+def test_members_using_internal_or_detail_types_are_left_out():
+    element = member_element("(const detail::InputFiles &amp;files)", [("const detail::InputFiles &amp;", "files")])
+    assert cpp_ref.parse_member(element) is None
+    element = member_element("()", [], type_="internal::Helper")
+    assert cpp_ref.parse_member(element) is None
+    element = member_element("(index_t internal_id)", [("index_t", "internal_id")])
+    assert cpp_ref.parse_member(element) is not None
+
+
+def test_detail_bases_are_left_out():
+    xml = CLASS_XML.replace(
+        '<basecompoundref prot="private" virt="non-virtual">Hidden</basecompoundref>',
+        '<basecompoundref prot="public" virt="non-virtual">detail::Mixin&lt; BRep &gt;</basecompoundref>',
+    )
+    assert [base.name for base in parse(xml).bases] == [
+        "geode::VertexSet",
+        "CoordinateReferenceSystemManagers< dimension >",
+    ]

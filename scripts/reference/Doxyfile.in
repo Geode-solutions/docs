@@ -1,0 +1,74 @@
+# Doxygen configuration of the C++ reference, one run per module. cpp_ref.py fills the
+# placeholder values and writes the result next to the module's extracted headers, in
+# .reference-cache/cpp/<package>/. Doxygen only writes XML: cpp_ref.py renders the pages.
+
+PROJECT_NAME           = "@PROJECT_NAME@"
+OUTPUT_DIRECTORY       = "@OUTPUT_DIRECTORY@"
+CREATE_SUBDIRS         = NO
+
+# --- input: the public headers -------------------------------------------------------
+INPUT                  = "@INPUT@"
+RECURSIVE              = YES
+FILE_PATTERNS          = *.hpp *.h
+# internal/ and detail/ hold implementation details; bindings/ holds the pybind11 glue
+# of the Python wheels, not C++ API.
+EXCLUDE_PATTERNS       = */internal/* */detail/* */bindings/*
+EXCLUDE_SYMBOLS        = *::internal::* *::detail::* *::detail *::internal pybind11 pybind11::*
+INPUT_ENCODING         = UTF-8
+
+# Locations are shown as include paths (geode/mesh/core/surface_mesh.hpp): the paths
+# are stripped up to the include directory.
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = "@STRIP_FROM_PATH@"
+STRIP_FROM_INC_PATH    = "@STRIP_FROM_PATH@"
+
+# --- what is extracted: the public API ---------------------------------------------
+EXTRACT_ALL            = NO
+EXTRACT_PRIVATE        = NO
+EXTRACT_PRIV_VIRTUAL   = NO
+EXTRACT_PACKAGE        = NO
+EXTRACT_STATIC         = NO
+EXTRACT_LOCAL_CLASSES  = NO
+EXTRACT_ANON_NSPACES   = NO
+HIDE_UNDOC_MEMBERS     = NO
+HIDE_UNDOC_CLASSES     = NO
+HIDE_FRIEND_COMPOUNDS  = YES
+HIDE_IN_BODY_DOCS      = YES
+INTERNAL_DOCS          = NO
+CASE_SENSE_NAMES       = YES
+BUILTIN_STL_SUPPORT    = YES
+JAVADOC_AUTOBRIEF      = YES
+QT_AUTOBRIEF           = YES
+INHERIT_DOCS           = YES
+INLINE_INHERITED_MEMB  = NO
+
+# --- preprocessing: the export and helper macros of the ecosystem ---------------------
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+SEARCH_INCLUDES        = NO
+SKIP_FUNCTION_MACROS   = YES
+PREDEFINED             = @PREDEFINED@
+
+# --- output: XML only -------------------------------------------------------------
+GENERATE_XML           = YES
+XML_OUTPUT             = xml
+XML_PROGRAMLISTING     = NO
+XML_NS_MEMB_FILE_SCOPE = NO
+GENERATE_HTML          = NO
+GENERATE_LATEX         = NO
+GENERATE_RTF           = NO
+GENERATE_MAN           = NO
+GENERATE_DOCBOOK       = NO
+HAVE_DOT               = NO
+SOURCE_BROWSER         = NO
+REFERENCED_BY_RELATION = NO
+REFERENCES_RELATION    = NO
+
+# --- messages ----------------------------------------------------------------------
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = NO
+WARN_NO_PARAMDOC       = NO
+WARN_LOGFILE           = "@OUTPUT_DIRECTORY@/doxygen-warnings.log"
