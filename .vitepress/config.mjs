@@ -55,6 +55,9 @@ export default defineConfig({
   ],
   title: "Geode-solutions",
   description: "Documentation",
+  // The page hash map and the site data (the whole reference sidebar) go to one cacheable
+  // chunk instead of being inlined in the HTML of each of the thousands of pages.
+  metaChunk: true,
   markdown: {
     // On the brand's tinted code background, the default github-light/dark comments and
     // keywords fall below WCAG AA; the high-contrast themes keep the tokens readable.

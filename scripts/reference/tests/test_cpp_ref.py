@@ -1,13 +1,17 @@
 import io
+import json
 import re
+import subprocess
 import tarfile
 import textwrap
+import urllib.error
 import xml.etree.ElementTree as ET
 
 import pytest
 
 import cpp_ref
 import render
+from versions import Module
 
 # --- release assets -----------------------------------------------------------
 
@@ -110,6 +114,102 @@ def test_header_path_strips_the_archive_folder():
     assert cpp_ref.header_path("Lib-1.0.0-ubuntu/include/geode/") is None
     assert cpp_ref.header_path("Lib/include/geode/../x.hpp") is None
     assert cpp_ref.header_path("Lib/include/geode/a/../../x.hpp") is None
+
+
+# --- fetching without gh, skipped packages ----------------------------------------------
+
+
+def gh_fails(*args):
+    raise subprocess.CalledProcessError(1, ["gh", *args], stderr="gh auth login")
+
+
+def test_release_assets_fall_back_to_https_when_gh_fails(monkeypatch):
+    urls = []
+
+    def urlopen(url, timeout):
+        urls.append(url)
+        return io.BytesIO(json.dumps({"assets": [{"name": "Lib-1.0.0-ubuntu.tar.gz"}]}).encode())
+
+    monkeypatch.setattr(cpp_ref, "_gh", gh_fails)
+    monkeypatch.setattr(cpp_ref.urllib.request, "urlopen", urlopen)
+    assert cpp_ref.release_assets("Lib", "1.0.0") == ["Lib-1.0.0-ubuntu.tar.gz"]
+    assert urls == ["https://api.github.com/repos/Geode-solutions/Lib/releases/tags/v1.0.0"]
+
+
+def test_download_asset_falls_back_to_https_when_gh_fails(monkeypatch, tmp_path):
+    urls = []
+
+    def urlopen(url, timeout):
+        urls.append(url)
+        return io.BytesIO(b"archive")
+
+    monkeypatch.setattr(cpp_ref, "_gh", gh_fails)
+    monkeypatch.setattr(cpp_ref.urllib.request, "urlopen", urlopen)
+    path = cpp_ref.download_asset("Lib", "1.0.0", "Lib-1.0.0-ubuntu.tar.gz", tmp_path)
+    assert path.read_bytes() == b"archive"
+    assert urls == ["https://github.com/Geode-solutions/Lib/releases/download/v1.0.0/Lib-1.0.0-ubuntu.tar.gz"]
+
+
+def module(name):
+    return Module(name=name, import_name=name, title=name, section="open-source")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        json.JSONDecodeError("Expecting value", "", 0),
+        KeyError("assets"),
+        subprocess.CalledProcessError(1, ["gh"], stderr="not found"),
+        urllib.error.HTTPError("https://api.github.com", 404, "Not Found", None, None),
+    ],
+)
+def test_fetch_all_skips_a_package_whose_release_cannot_be_read(monkeypatch, tmp_path, caplog, error):
+    cached = tmp_path / "cached"
+    (cached / "include" / "geode").mkdir(parents=True)
+    (cached / "version").write_text("1.0.0\n")
+
+    def release_assets(repo, version):
+        raise error
+
+    monkeypatch.setattr(cpp_ref, "CPP_CACHE", tmp_path)
+    monkeypatch.setattr(cpp_ref, "release_assets", release_assets)
+    modules = [module("broken"), module("cached")]
+    entries = [{"python": "broken", "repo": "Broken"}, {"python": "cached", "repo": "Cached"}]
+    includes = cpp_ref.fetch_all(modules, {"broken": "1.0.0", "cached": "1.0.0"}, entries)
+    assert includes == {"cached": cached / "include"}
+    assert "broken: cannot fetch the headers" in caplog.text
+
+
+def test_document_all_skips_a_package_whose_xml_does_not_parse(monkeypatch, tmp_path, caplog):
+    def run_doxygen(name, include_dir, macros):
+        xml_dir = tmp_path / name / "xml"
+        xml_dir.mkdir(parents=True)
+        (xml_dir / "index.xml").write_text("<doxygenindex>" if name == "broken" else "<doxygenindex/>")
+        return xml_dir
+
+    monkeypatch.setattr(cpp_ref, "run_doxygen", run_doxygen)
+    includes = {"broken": tmp_path / "broken-include", "good": tmp_path / "good-include"}
+    packages = cpp_ref.document_all([module("broken"), module("good")], {"broken": "1.0.0", "good": "2.0.0"}, includes)
+    assert [(package.module.name, package.version) for package in packages] == [("good", "2.0.0")]
+    assert "broken: cannot read the Doxygen XML" in caplog.text
+
+
+@pytest.mark.parametrize("actions, masked", [("true", ["::add-mask::Secret-Repo"]), (None, [])])
+def test_private_repos_are_masked_on_github_actions(monkeypatch, capsys, actions, masked):
+    if actions:
+        monkeypatch.setenv("GITHUB_ACTIONS", actions)
+    else:
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    modules = [module("opengeode-core"), Module("geode-common", "geode_common", "Geode-Common", "commercial")]
+    entries = [{"python": "opengeode-core", "repo": "OpenGeode"}, {"python": "geode-common", "repo": "Secret-Repo"}]
+    cpp_ref.mask_private_repos(modules, entries)
+    assert capsys.readouterr().out.splitlines() == masked
+
+
+def test_find_doxygen_exits_with_one_line_when_missing(monkeypatch):
+    monkeypatch.setattr(cpp_ref.shutil, "which", lambda name: None)
+    with pytest.raises(SystemExit, match="^error: doxygen not found on PATH"):
+        cpp_ref.find_doxygen()
 
 
 # --- Doxygen configuration ------------------------------------------------------------

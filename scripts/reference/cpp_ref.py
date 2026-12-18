@@ -4,9 +4,12 @@
 
 1. Resolve the version and the repository of each modules.yml package from the Versions
    files (the repository names are runtime only: some are private).
-2. Download the Ubuntu archive of its release with `gh`, and extract only its public
-   headers, include/geode/**, into .reference-cache/cpp/<package>/include/. The archive
-   is deleted right after.
+2. Download the Ubuntu archive of its release with `gh`, or over HTTPS when `gh` cannot
+   (not installed or not logged in: the public releases only), and extract only its
+   public headers, include/geode/**, into .reference-cache/cpp/<package>/include/. The
+   archive is deleted right after. A package that cannot be fetched is skipped with a
+   warning: without access to the commercial releases, only the open-source ones are
+   documented.
 3. Run Doxygen on these headers (XML only), from Doxyfile.in.
 4. Render one page per class, reference/cpp/<package>/<Class>.md, the free functions of
    each namespace, one index page per package, the sidebar fragment
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -28,6 +32,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -39,7 +44,6 @@ from versions import CACHE_DIR, ROOT, Module
 CPP_CACHE = CACHE_DIR / "cpp"
 INDEX_FILE = CACHE_DIR / "cpp-index.json"
 DOXYFILE_IN = Path(__file__).resolve().parent / "Doxyfile.in"
-DOXYGEN = "/usr/bin/doxygen"
 CPP_DIR = ROOT / "reference" / "cpp"
 CPP_LINK = "/reference/cpp"
 
@@ -49,6 +53,8 @@ log = logging.getLogger("reference.cpp")
 # --- release assets -----------------------------------------------------------------
 
 ASSET_SUFFIXES = ("-ubuntu.tar.gz", "-ubuntu-private.tar.gz")
+RELEASE_API = "https://api.github.com/repos/Geode-solutions/{repo}/releases/tags/v{version}"
+DOWNLOAD_URL = "https://github.com/Geode-solutions/{repo}/releases/download/v{version}/{asset}"
 
 
 def select_asset(names: list[str]) -> str | None:
@@ -104,10 +110,37 @@ def _gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
 
+def _gh_failure(error: Exception) -> str:
+    """The first line of the error of a gh command."""
+    lines = str(getattr(error, "stderr", "") or error).strip().splitlines()
+    return lines[0] if lines else ""
+
+
 def release_assets(repo: str, version: str) -> list[str]:
-    """The asset names of the release v<version> of Geode-solutions/<repo>."""
-    output = _gh("release", "view", f"v{version}", "-R", f"Geode-solutions/{repo}", "--json", "assets")
+    """The asset names of the release v<version> of Geode-solutions/<repo>: with gh, else
+    from the public REST API (a private repository answers 404 there)."""
+    try:
+        output = _gh("release", "view", f"v{version}", "-R", f"Geode-solutions/{repo}", "--json", "assets")
+    except (FileNotFoundError, subprocess.CalledProcessError) as error:
+        log.info("%s: gh release view failed (%s): listing the assets over HTTPS", repo, _gh_failure(error))
+        with urllib.request.urlopen(RELEASE_API.format(repo=repo, version=version), timeout=60) as response:
+            output = response.read()
     return [asset["name"] for asset in json.loads(output)["assets"]]
+
+
+def download_asset(repo: str, version: str, asset: str, directory: Path) -> Path:
+    """Download an asset of the release v<version> into directory: with gh, else over
+    HTTPS."""
+    target = directory / asset
+    try:
+        _gh("release", "download", f"v{version}", "-R", f"Geode-solutions/{repo}", "-p", asset, "-D", str(directory))
+        return target
+    except (FileNotFoundError, subprocess.CalledProcessError) as error:
+        log.info("%s: gh release download failed (%s): downloading over HTTPS", repo, _gh_failure(error))
+    url = DOWNLOAD_URL.format(repo=repo, version=version, asset=asset)
+    with urllib.request.urlopen(url, timeout=300) as response, target.open("wb") as out:
+        shutil.copyfileobj(response, out)
+    return target
 
 
 def fetch_headers(name: str, repo: str, version: str) -> Path | None:
@@ -130,8 +163,7 @@ def fetch_headers(name: str, repo: str, version: str) -> Path | None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="download-") as download:
         start = time.monotonic()
-        _gh("release", "download", f"v{version}", "-R", f"Geode-solutions/{repo}", "-p", asset, "-D", download)
-        tarball = Path(download) / asset
+        tarball = download_asset(repo, version, asset, Path(download))
         count = extract_headers(tarball, include_dir)
         tarball.unlink()
     if count == 0:
@@ -235,6 +267,14 @@ def doxyfile(
     return template
 
 
+def find_doxygen() -> str:
+    """The doxygen executable on PATH; exit with a one-line error when there is none."""
+    found = shutil.which("doxygen")
+    if found is None:
+        raise SystemExit("error: doxygen not found on PATH: install Doxygen (apt-get install doxygen)")
+    return found
+
+
 def run_doxygen(name: str, include_dir: Path, macros: list[str]) -> Path:
     """Run Doxygen on the headers of a package; return its XML directory."""
     output_dir = include_dir.parent / "doxygen"
@@ -251,7 +291,7 @@ def run_doxygen(name: str, include_dir: Path, macros: list[str]) -> Path:
     )
     path = output_dir / "Doxyfile"
     path.write_text(config)
-    subprocess.run([DOXYGEN, str(path)], check=True, capture_output=True, text=True)
+    subprocess.run([find_doxygen(), str(path)], check=True, capture_output=True, text=True)
     return output_dir / "xml"
 
 
@@ -1158,15 +1198,25 @@ def sidebar(packages: list[Package]) -> list[dict]:
     return groups
 
 
-def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    start = time.monotonic()
-    modules = [module for module in versions.load_modules() if module.section != "vease"]
-    entries, entries_web = versions.fetch_versions()
-    resolved, skipped = versions.resolve_versions(modules, entries, entries_web)
-    for name in skipped:
-        log.warning("%s: not in the Versions files, skipped", name)
+# Errors that skip one package with a warning instead of stopping the run: gh or HTTPS
+# failures (no access to a commercial release), a broken archive, an unexpected answer.
+FETCH_ERRORS = (subprocess.CalledProcessError, OSError, tarfile.TarError, json.JSONDecodeError, KeyError)
 
+
+def mask_private_repos(modules: list[Module], entries: list[dict]) -> None:
+    """On GitHub Actions, hide the repository names of the commercial packages from the
+    logs, which are public: they appear in the gh errors and the archive names."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for module in modules:
+        repo = versions.repo_of(module.name, entries)
+        if repo and module.section != "open-source":
+            print(f"::add-mask::{repo}", flush=True)
+
+
+def fetch_all(modules: list[Module], resolved: dict[str, str], entries: list[dict]) -> dict[str, Path]:
+    """The include directories of the packages whose headers could be fetched."""
+    mask_private_repos(modules, entries)
     includes: dict[str, Path] = {}
     for module in modules:
         if module.name not in resolved:
@@ -1177,17 +1227,18 @@ def main() -> int:
             continue
         try:
             include_dir = fetch_headers(module.name, repo, resolved[module.name])
-        except (subprocess.CalledProcessError, OSError, tarfile.TarError) as error:
+        except FETCH_ERRORS as error:
             detail = getattr(error, "stderr", "") or error
             log.warning("%s: cannot fetch the headers (%s), skipped", module.name, str(detail).strip())
             continue
         if include_dir is not None:
             includes[module.name] = include_dir
-    if not includes:
-        log.error("no package could be fetched")
-        return 1
-    log.info("fetched %d packages in %.1fs", len(includes), time.monotonic() - start)
+    return includes
 
+
+def document_all(modules: list[Module], resolved: dict[str, str], includes: dict[str, Path]) -> list[Package]:
+    """Run Doxygen on the fetched packages and parse its XML; a package whose Doxygen run
+    or XML fails is skipped with a warning."""
     # The helper macros of OpenGeode are defined in its headers, and used by all modules
     macros = sorted({macro for include_dir in includes.values() for macro in function_macros(include_dir)})
     packages = []
@@ -1197,10 +1248,13 @@ def main() -> int:
         doxygen_start = time.monotonic()
         try:
             xml_dir = run_doxygen(module.name, includes[module.name], macros)
+            classes, namespaces = load_xml(xml_dir)
         except subprocess.CalledProcessError as error:
             log.warning("%s: Doxygen failed (%s), skipped", module.name, error.stderr.strip())
             continue
-        classes, namespaces = load_xml(xml_dir)
+        except (ET.ParseError, OSError) as error:
+            log.warning("%s: cannot read the Doxygen XML (%s), skipped", module.name, error)
+            continue
         packages.append(Package(module, resolved[module.name], classes, namespaces))
         log.info(
             "%s: %d classes, %d namespaces (Doxygen %.1fs)",
@@ -1209,6 +1263,26 @@ def main() -> int:
             len(namespaces),
             time.monotonic() - doxygen_start,
         )
+    return packages
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    start = time.monotonic()
+    find_doxygen()
+    modules = [module for module in versions.load_modules() if module.section != "vease"]
+    entries, entries_web = versions.fetch_versions()
+    resolved, skipped = versions.resolve_versions(modules, entries, entries_web)
+    for name in skipped:
+        log.warning("%s: not in the Versions files, skipped", name)
+
+    includes = fetch_all(modules, resolved, entries)
+    if not includes:
+        log.error("no package could be fetched")
+        return 1
+    log.info("fetched %d packages in %.1fs", len(includes), time.monotonic() - start)
+
+    packages = document_all(modules, resolved, includes)
     if not packages:
         log.error("no package could be documented")
         return 1

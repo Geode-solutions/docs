@@ -1,0 +1,90 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  # Lets another workflow (an ecosystem release) rebuild the reference
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer commit of a pull request replaces its running build; master builds all deploy
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      # Step conditions cannot read the secrets context: the deploy step tests these
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v10
+      - name: Install Doxygen
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends doxygen
+      - name: Token
+        uses: Geode-solutions/actions/install/token@master
+        id: token
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          token: ${{ secrets.TOKEN }}
+      # The cache key holds the versions to document: resolve them first
+      - name: Resolve the versions
+        run: uv run --project scripts/reference scripts/reference/versions.py
+      - name: Cache the reference downloads
+        uses: actions/cache@v6
+        with:
+          path: .reference-cache
+          key: reference-${{ runner.os }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-${{ hashFiles('.reference-cache/versions.lock.json') }}
+          # New versions, same generators: reuse the Python venv and the headers of the
+          # packages whose version did not change
+          restore-keys: |
+            reference-${{ runner.os }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-
+      - run: npm ci
+      - name: Generate the reference
+        env:
+          # Without the App or the fallback token (pull requests from forks), the workflow
+          # token still reads the public releases; the commercial packages are skipped
+          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
+        # On a pull request, a C++ reference that cannot be fetched at all does not fail
+        # the build; elsewhere it does, so that the site is never deployed without it
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            npm run reference -- --allow-cpp-failure
+          else
+            npm run reference
+          fi
+      - name: Build the site
+        run: npm run docs:build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: .vitepress/dist
+          include-hidden-files: true
+          retention-days: 7
+      - name: Deploy to Netlify
+        if: env.NETLIFY_AUTH_TOKEN != '' && env.NETLIFY_SITE_ID != ''
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          deploy=(npx --yes netlify-cli@27 deploy --no-build --dir .vitepress/dist --site "$NETLIFY_SITE_ID")
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            "${deploy[@]}" --alias "pr-$PR_NUMBER" --message "Pull request #$PR_NUMBER at $GITHUB_SHA"
+          elif [ "$GITHUB_REF" = refs/heads/master ]; then
+            "${deploy[@]}" --prod --message "master at $GITHUB_SHA"
+          else
+            "${deploy[@]}" --message "$GITHUB_REF_NAME at $GITHUB_SHA"
+          fi

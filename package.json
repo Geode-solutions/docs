@@ -8,6 +8,7 @@
     "predocs:build": "node scripts/copy-brand-assets.mjs",
     "docs:build": "vitepress build",
     "docs:preview": "vitepress preview",
+    "reference": "uv run --project scripts/reference scripts/reference/build.py",
     "reference:python": "uv run --project scripts/reference scripts/reference/python_ref.py",
     "reference:vease": "uv run --project scripts/reference scripts/reference/vease_routes.py",
     "reference:cpp": "uv run --project scripts/reference scripts/reference/cpp_ref.py",
