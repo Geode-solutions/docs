@@ -11,6 +11,7 @@ import pytest
 
 import cpp_ref
 import render
+import versions
 from versions import Module
 
 # --- release assets -----------------------------------------------------------
@@ -178,6 +179,41 @@ def test_fetch_all_skips_a_package_whose_release_cannot_be_read(monkeypatch, tmp
     includes = cpp_ref.fetch_all(modules, {"broken": "1.0.0", "cached": "1.0.0"}, entries)
     assert includes == {"cached": cached / "include"}
     assert "broken: cannot fetch the headers" in caplog.text
+
+
+@pytest.mark.parametrize("section", ["commercial", "a-future-section"])
+def test_only_open_source_packages_work_in_the_cache(section):
+    assert cpp_ref.package_dir(module("lib")) == cpp_ref.CPP_CACHE / "lib"
+    commercial = cpp_ref.package_dir(Module("lib", "lib", "Lib", section))
+    assert commercial == cpp_ref.COMMERCIAL_DIR / "lib"
+    assert not commercial.is_relative_to(versions.CACHE_DIR)
+
+
+def test_no_commercial_package_of_modules_yml_works_in_the_cache():
+    for found in versions.load_modules():
+        in_cache = cpp_ref.package_dir(found).is_relative_to(versions.CACHE_DIR)
+        assert in_cache == (found.section == "open-source"), found.name
+
+
+def test_fetch_all_keeps_commercial_headers_out_of_the_cache(monkeypatch, tmp_path):
+    cache, commercial = tmp_path / "cache" / "cpp", tmp_path / "commercial"
+    (cache / "geode-lib" / "include").mkdir(parents=True)  # left by an older layout
+    downloads = []
+
+    def download_asset(repo, version, asset, directory):
+        downloads.append(directory)
+        return make_tarball(directory / asset, [("Lib/include/geode/lib/a.hpp", "class A;")])
+
+    monkeypatch.setattr(cpp_ref, "CPP_CACHE", cache)
+    monkeypatch.setattr(cpp_ref, "COMMERCIAL_DIR", commercial)
+    monkeypatch.setattr(cpp_ref, "release_assets", lambda repo, version: ["Lib-1.0.0-ubuntu-private.tar.gz"])
+    monkeypatch.setattr(cpp_ref, "download_asset", download_asset)
+    modules = [Module("geode-lib", "geode_lib", "Lib", "commercial")]
+    includes = cpp_ref.fetch_all(modules, {"geode-lib": "1.0.0"}, [{"python": "geode-lib", "repo": "Lib"}])
+    assert includes == {"geode-lib": commercial / "geode-lib" / "include"}
+    assert (commercial / "geode-lib" / "include" / "geode" / "lib" / "a.hpp").exists()
+    assert all(directory.is_relative_to(commercial) for directory in downloads)
+    assert not (cache / "geode-lib").exists()
 
 
 def test_document_all_skips_a_package_whose_xml_does_not_parse(monkeypatch, tmp_path, caplog):

@@ -44,6 +44,9 @@ jobs:
       # The cache key holds the versions to document: resolve them first
       - name: Resolve the versions
         run: uv run --project scripts/reference scripts/reference/versions.py
+      # Pull requests from forks can restore this cache: it never holds the headers of
+      # the commercial packages, which cpp_ref.py keeps in .reference-commercial and this
+      # workflow downloads again on every run
       - name: Cache the reference downloads
         uses: actions/cache@v6
         with:

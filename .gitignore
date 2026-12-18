@@ -15,6 +15,8 @@ public/apple-touch-icon.png
 /reference/vease/*
 !/reference/vease/index.md
 /.reference-cache/
+# Headers of the commercial C++ packages: never in .reference-cache, which CI caches
+/.reference-commercial/
 # Python environment and caches of the reference generators
 /scripts/reference/.venv/
 __pycache__/

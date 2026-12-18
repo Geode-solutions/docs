@@ -6,8 +6,8 @@
    files (the repository names are runtime only: some are private).
 2. Download the Ubuntu archive of its release with `gh`, or over HTTPS when `gh` cannot
    (not installed or not logged in: the public releases only), and extract only its
-   public headers, include/geode/**, into .reference-cache/cpp/<package>/include/. The
-   archive is deleted right after. A package that cannot be fetched is skipped with a
+   public headers, include/geode/**, into <package dir>/include/ (see package_dir: the
+   commercial packages stay out of .reference-cache). The archive is deleted right after. A package that cannot be fetched is skipped with a
    warning: without access to the commercial releases, only the open-source ones are
    documented.
 3. Run Doxygen on these headers (XML only), from Doxyfile.in.
@@ -41,7 +41,12 @@ import render
 import versions
 from versions import CACHE_DIR, ROOT, Module
 
+OPEN_SOURCE = "open-source"
 CPP_CACHE = CACHE_DIR / "cpp"
+# The headers of the packages of any other section, and the Doxygen output made from them.
+# CI saves .reference-cache to the Actions cache, which any pull request, from a fork
+# included, can restore: these files never go there, and CI downloads them on every run.
+COMMERCIAL_DIR = ROOT / ".reference-commercial"
 INDEX_FILE = CACHE_DIR / "cpp-index.json"
 DOXYFILE_IN = Path(__file__).resolve().parent / "Doxyfile.in"
 CPP_DIR = ROOT / "reference" / "cpp"
@@ -143,12 +148,18 @@ def download_asset(repo: str, version: str, asset: str, directory: Path) -> Path
     return target
 
 
-def fetch_headers(name: str, repo: str, version: str) -> Path | None:
-    """The include directory of the public headers of a package, downloaded if the cache
-    does not hold this version; None when the release has no Ubuntu archive.
+def package_dir(module: Module) -> Path:
+    """The working directory of a package (headers, Doxygen output): under
+    .reference-cache for an open-source package only, under COMMERCIAL_DIR for any other
+    section, so that a new commercial package is kept out of the cache too."""
+    return (CPP_CACHE if module.section == OPEN_SOURCE else COMMERCIAL_DIR) / module.name
+
+
+def fetch_headers(name: str, repo: str, version: str, package_dir: Path) -> Path | None:
+    """The include directory of the public headers of a package, in package_dir,
+    downloaded unless it holds this version; None when the release has no Ubuntu archive.
 
     The repository and archive names are logged, never written to a file."""
-    package_dir = CPP_CACHE / name
     include_dir = package_dir / "include"
     stamp = package_dir / "version"
     if stamp.exists() and stamp.read_text().strip() == version and (include_dir / "geode").is_dir():
@@ -160,8 +171,8 @@ def fetch_headers(name: str, repo: str, version: str) -> Path | None:
         return None
     if package_dir.exists():
         shutil.rmtree(package_dir)
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=CACHE_DIR, prefix="download-") as download:
+    package_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=package_dir.parent, prefix="download-") as download:
         start = time.monotonic()
         tarball = download_asset(repo, version, asset, Path(download))
         count = extract_headers(tarball, include_dir)
@@ -1217,6 +1228,11 @@ def mask_private_repos(modules: list[Module], entries: list[dict]) -> None:
 def fetch_all(modules: list[Module], resolved: dict[str, str], entries: list[dict]) -> dict[str, Path]:
     """The include directories of the packages whose headers could be fetched."""
     mask_private_repos(modules, entries)
+    # A commercial package fetched into the cache by an older layout, or listed as open
+    # source before: remove it from the cache
+    for module in modules:
+        if package_dir(module).parent != CPP_CACHE:
+            shutil.rmtree(CPP_CACHE / module.name, ignore_errors=True)
     includes: dict[str, Path] = {}
     for module in modules:
         if module.name not in resolved:
@@ -1226,7 +1242,7 @@ def fetch_all(modules: list[Module], resolved: dict[str, str], entries: list[dic
             log.warning("%s: no repository in versions.json, skipped", module.name)
             continue
         try:
-            include_dir = fetch_headers(module.name, repo, resolved[module.name])
+            include_dir = fetch_headers(module.name, repo, resolved[module.name], package_dir(module))
         except FETCH_ERRORS as error:
             detail = getattr(error, "stderr", "") or error
             log.warning("%s: cannot fetch the headers (%s), skipped", module.name, str(detail).strip())
