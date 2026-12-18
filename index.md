@@ -10,5 +10,8 @@ hero:
     - theme: brand
       text: Guides
       link: /guides
+    - theme: alt
+      text: Reference
+      link: /reference/
 ---
 
