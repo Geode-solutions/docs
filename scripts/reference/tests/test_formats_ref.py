@@ -16,7 +16,7 @@ EXPORTS = {
     "PointSet3D": "opengeode.PointSet3D",
     "TriangulatedSurface3D": "opengeode.TriangulatedSurface3D",
 }
-LINKS = {"opengeode.BRep": "/reference/python/opengeode-core/model#opengeode.BRep"}
+LINKS = {"opengeode.BRep": "/reference/python/opengeode-core/BRep"}
 
 
 def formats(**types_):

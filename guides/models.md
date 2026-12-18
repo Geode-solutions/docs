@@ -289,9 +289,9 @@ class BRep : public Topology,
 ```
 
 So `brep.nb_surfaces()` comes from `Surfaces3D`, and `brep.nb_boundaries( id )` from
-`Relationships`, a base of `Topology`. In Python, the classes have the same bases, and
-the [Python page of `BRep`](/reference/python/opengeode-core/model#opengeode.BRep) lists
-every function.
+`Relationships`, a base of `Topology`. In Python, the classes have the same bases: the
+[Python page of `BRep`](/reference/python/opengeode-core/BRep) lists its own functions
+and links to the page of each base.
 
 OpenGeode has two other models made the same way:
 

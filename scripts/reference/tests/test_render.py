@@ -265,3 +265,29 @@ def test_underscore_mixin_bases_show_their_members_not_their_names():
     # vertex is set by a function call: its type is unknown
     assert "#### vertex {#pkg.Points.vertex}" in md
     assert "Type:" not in md
+
+
+def test_render_class_page_puts_the_class_in_the_title_and_its_members_by_section(module):
+    entries = []
+    md = render.render_class_page(module["Mesh"], "pkg.Mesh", entries, ["Module: [Pkg](/p)"])
+    md = render.resolve_links(md, {"pkg.Base": "/reference/python/pkg/Base"})
+    assert md.startswith("# Mesh {#pkg.Mesh}\n\n```python\nclass Mesh(Base)\n```\n\nModule: [Pkg](/p)\n\n")
+    assert "Bases: [`Base`](/reference/python/pkg/Base)\n\nA mesh &lt;geode::Mesh&gt;" in md
+    sections = [line for line in md.splitlines() if line.startswith("## ")]
+    assert sections == ["## Constructor", "## Attributes", "## Methods"]
+    assert "### create {#pkg.Mesh.create}" in md
+    assert '<h3 id="pkg.Mesh.__init__"' in md
+    assert entries[0] == {"qualname": "pkg.Mesh", "canonical": "pkg.Mesh", "name": "Mesh", "kind": "class"}
+
+
+def test_is_enum():
+    module = visit("import enum\nclass Side(enum.Enum):\n    a = 1\nclass Flags(enum.IntFlag): ...\nclass Mesh: ...\n")
+    assert render.is_enum(module["Side"]) and render.is_enum(module["Flags"])
+    assert not render.is_enum(module["Mesh"])
+
+
+def test_summary_and_table_cell():
+    module = visit('class Mesh:\n    """A mesh <of> *points* | cells.\n\n    Details."""\n')
+    assert render.summary(module["Mesh"]) == "A mesh <of> *points* | cells."
+    assert render.table_cell(render.summary(module["Mesh"])) == r"A mesh &lt;of&gt; \*points\* \| cells."
+    assert render.summary(visit("class Bare: ...\n")["Bare"]) == ""

@@ -467,7 +467,8 @@ def is_documented(name: str) -> bool:
     return not name.startswith("_") or name in DOCUMENTED_DUNDERS
 
 
-def _is_enum(cls: griffe.Class) -> bool:
+def is_enum(cls: griffe.Class) -> bool:
+    """Whether a class is an enumeration (an Enum or Flag subclass)."""
     return any(re.search(r"(Enum|Flag)\b", str(base)) for base in cls.bases)
 
 
@@ -506,6 +507,10 @@ def _class_members(cls: griffe.Class) -> dict[str, tuple[object | None, list[gri
     return members
 
 
+# The sections of the members of a class on its page, by _member_order rank
+MEMBER_GROUPS = ("Constructor", "Attributes", "Methods", "Special methods", "Nested classes")
+
+
 def _member_order(item: tuple[str, tuple[object | None, list]]) -> tuple[int, str]:
     name, (member, _) = item
     if name == "__init__":
@@ -523,14 +528,30 @@ def _member_order(item: tuple[str, tuple[object | None, list]]) -> tuple[int, st
     return rank, name.lower()
 
 
-def render_class(cls: griffe.Class, qualname: str, entries: list[dict], level: int = 3) -> str:
-    """A class: declaration, bases, docstring, then its members, one heading each."""
-    parts = [heading(level, cls.name, anchor_id(qualname))]
+def summary(cls: griffe.Class, limit: int = 160) -> str:
+    """The first sentence or paragraph of the docstring of a class, as one line of plain
+    text: its summary in an index."""
+    return plain_text(_docstring(cls), limit)
+
+
+def table_cell(text: str) -> str:
+    """Plain text escaped for a cell of a Markdown table."""
+    return escape_text(text).replace("|", "\\|")
+
+
+def _class_heading_parts(cls: griffe.Class, level: int, anchor: str) -> list[str]:
+    """The heading and the declaration of a class."""
     bases = [base for base in cls.bases if str(base) not in ("object", "")]
     declaration = f"class {cls.name}"
     if bases:
         declaration += f"({', '.join(clean_annotation(str(base)) for base in bases)})"
-    parts.append(_fence(declaration, "python"))
+    return [heading(level, cls.name, anchor), _fence(declaration, "python")]
+
+
+def _class_description_parts(cls: griffe.Class) -> list[str]:
+    """The bases of a class, linked, then its docstring."""
+    parts = []
+    bases = [base for base in cls.bases if str(base) not in ("object", "")]
     # Private mixins are left out: their members are shown as the class's own
     public_bases = [base for base in bases if not _base_name(base).startswith("_")]
     if public_bases:
@@ -538,10 +559,17 @@ def render_class(cls: griffe.Class, qualname: str, entries: list[dict], level: i
     docstring = _docstring(cls)
     if docstring:
         parts.append(docstring)
-    entries.append(_entry(qualname, cls.path, cls.name, "class"))
+    return parts
 
+
+def _class_member_parts(
+    cls: griffe.Class, qualname: str, entries: list[dict], level: int
+) -> tuple[list[str], list[tuple[int, str]]]:
+    """The enumeration values of a class (a `Members:` line), then its members, each with
+    its _member_order rank, rendered at level."""
+    parts = []
     members = _class_members(cls)
-    if _is_enum(cls):
+    if is_enum(cls):
         values = [
             name
             for name, (member, _) in members.items()
@@ -551,27 +579,55 @@ def render_class(cls: griffe.Class, qualname: str, entries: list[dict], level: i
             parts.append("Members: " + ", ".join(f"`{value}`" for value in values))
         members = {n: m for n, m in members.items() if n not in values}
 
-    for name, (member, overloads) in sorted(members.items(), key=_member_order):
+    ranked = []
+    for item in sorted(members.items(), key=_member_order):
+        name, (member, overloads) = item
+        rank = _member_order(item)[0]
         member_qualname = f"{qualname}.{name}"
         if isinstance(member, griffe.Class):
-            parts.append(render_class(member, member_qualname, entries, level + 1))
+            ranked.append((rank, render_class(member, member_qualname, entries, level)))
         elif isinstance(member, griffe.Attribute):
             kind = "property" if "property" in member.labels else "attribute"
-            parts.append(render_attribute(member, member_qualname, entries, level + 1, kind=kind))
+            ranked.append((rank, render_attribute(member, member_qualname, entries, level, kind=kind)))
         elif overloads or isinstance(member, griffe.Function):
             functions = overloads or [member]
             extra = _docstring(member) if overloads and member is not None else ""
-            first = functions[0]
-            kind = "property" if "property" in first.labels else "method"
-            parts.append(
-                render_function(
-                    name,
-                    functions,
-                    member_qualname,
-                    entries,
-                    level + 1,
-                    kind=kind,
-                    extra_docstring=extra,
+            kind = "property" if "property" in functions[0].labels else "method"
+            ranked.append(
+                (
+                    rank,
+                    render_function(
+                        name, functions, member_qualname, entries, level, kind=kind, extra_docstring=extra
+                    ),
                 )
             )
+    return parts, ranked
+
+
+def render_class(cls: griffe.Class, qualname: str, entries: list[dict], level: int = 3) -> str:
+    """A class within a page (an enumeration, a nested class): declaration, bases,
+    docstring, then its members, one heading each, a level below."""
+    parts = _class_heading_parts(cls, level, anchor_id(qualname))
+    parts += _class_description_parts(cls)
+    entries.append(_entry(qualname, cls.path, cls.name, "class"))
+    values, ranked = _class_member_parts(cls, qualname, entries, level + 1)
+    parts += values + [markdown for _, markdown in ranked]
+    return "\n\n".join(parts)
+
+
+def render_class_page(cls: griffe.Class, qualname: str, entries: list[dict], facts: list[str]) -> str:
+    """The body of the page of a class: its title (with the anchor of the class),
+    declaration, facts (module, version...), bases and docstring, then its members by
+    section (MEMBER_GROUPS), one heading each."""
+    parts = _class_heading_parts(cls, 1, anchor_id(qualname))
+    parts += facts
+    parts += _class_description_parts(cls)
+    entries.append(_entry(qualname, cls.path, cls.name, "class"))
+    values, ranked = _class_member_parts(cls, qualname, entries, 3)
+    parts += values
+    for rank, title in enumerate(MEMBER_GROUPS):
+        in_group = [markdown for member_rank, markdown in ranked if member_rank == rank]
+        if in_group:
+            parts.append(f"## {title}")
+            parts += in_group
     return "\n\n".join(parts)

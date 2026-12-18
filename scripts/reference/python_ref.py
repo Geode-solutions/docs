@@ -7,15 +7,22 @@
 2. Install those exact versions into the venv .reference-cache/py.
 3. Load each package statically with griffe, from its .pyi stubs and .py files: the
    compiled modules are never imported (a commercial one may need a license to import).
-4. Write one page per package, reference/python/<package>.md (Vease: reference/vease/
-   client.md), the sidebar fragments, and the symbol index
-   .reference-cache/python-index.json, which the C++ reference uses for cross-links.
+4. Write the pages, the sidebar fragments, and the symbol index
+   .reference-cache/python-index.json, which the C++ reference uses for cross-links:
+   - one page per package, reference/python/<package>.md (Vease: reference/vease/
+     client.md): its docstring, the index of its classes, its enumerations, functions
+     and constants;
+   - one page per class, reference/python/<package>/<Class>.md (Vease: reference/vease/
+     client/<Class>.md), named as the package exports it: opengeode.SurfaceMesh3D ->
+     reference/python/opengeode-core/SurfaceMesh3D.md. Enumerations stay on the page of
+     their module, nested classes on the page of their class.
 
 A package re-exports its compiled modules (`opengeode_py_mesh`...) in its __init__: the
-page lists the symbols the package exposes, under their public names (opengeode.X), and
-there is no page for the compiled modules. A page larger than SPLIT_BYTES is split into
-one page per submodule (mesh, model...), under reference/python/<package>/; the
-overview keeps the module docstring and the symbols of the package itself.
+pages list the symbols the package exposes, under their public names (opengeode.X), and
+there is no page for the compiled modules. A package page larger than SPLIT_BYTES is
+split into one page per submodule (mesh, model...), reference/python/<package>/<sub>.md;
+the overview keeps the module docstring and the symbols of the package itself. The class
+pages do not move: their path does not depend on the split.
 """
 
 from __future__ import annotations
@@ -23,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,8 +51,10 @@ REFERENCE_DIR = ROOT / "reference"
 PYTHON_DIR = REFERENCE_DIR / "python"
 VEASE_DIR = REFERENCE_DIR / "vease"
 # Signatures are highlighted fences: the built page weighs about 4 times its Markdown, and
-# a 250 kB page builds to about 1 MB of HTML (plus as much JavaScript).
-SPLIT_BYTES = 250_000
+# a 250 kB page builds to about 1 MB of HTML (plus as much JavaScript). The classes have
+# their own pages: a package page larger than this is split by submodule, to stay readable
+# in one fetch by an AI agent.
+SPLIT_BYTES = 100_000
 
 log = logging.getLogger("reference.python")
 
@@ -71,12 +81,15 @@ class Symbol:
 
 @dataclass
 class Page:
-    """A generated page: where it goes, its link, and its Markdown."""
+    """A generated page: where it goes, its link, its Markdown and the symbols it
+    documents; its kind (package, module or class), and the class of a class page."""
 
     path: Path
     link: str
     markdown: str
     entries: list[dict]
+    kind: str = "package"
+    qualname: str = ""
 
 
 # --- install ----------------------------------------------------------------
@@ -224,40 +237,102 @@ def collect_module_tree(module: griffe.Module, seen: set[str]) -> list[Symbol]:
 
 # --- render -----------------------------------------------------------------
 
-SYMBOL_SECTIONS = (("class", "Classes"), ("function", "Functions"), ("attribute", "Constants"))
+# Kind of symbol: what one and several of them are called
+SYMBOL_NAMES = {"class": ("class", "classes"), "function": ("function", "functions"), "attribute": ("constant", "constants")}
 
 
-def render_symbols(symbols: list[Symbol], entries: list[dict], level: int) -> list[str]:
-    """The Markdown of symbols, by kind (classes, functions, constants), sorted by name."""
+def has_page(symbol: Symbol) -> bool:
+    """Whether a symbol gets a page of its own: every class but the enumerations, which
+    are a list of values and stay on the page of their module."""
+    return symbol.kind == "class" and not render.is_enum(symbol.obj)
+
+
+def class_slugs(symbols: list[Symbol], reserved: set[str]) -> dict[str, str]:
+    """The page name of each class with a page: its name, unique without case among the
+    classes of the package and the reserved names (its submodule pages). The classes
+    the package exports come first, so that they keep their name."""
+    taken = {name.lower() for name in reserved}
+    slugs = {}
+    for symbol in sorted((s for s in symbols if has_page(s)), key=lambda s: (bool(s.section), s.qualname)):
+        slug = re.sub(r"[^A-Za-z0-9_]+", "-", symbol.name).strip("-") or "class"
+        candidate, count = slug, 1
+        while candidate.lower() in taken:
+            count += 1
+            candidate = f"{slug}-{count}"
+        taken.add(candidate.lower())
+        slugs[symbol.qualname] = candidate
+    return slugs
+
+
+def class_table(symbols: list[Symbol], class_links: dict[str, str]) -> str:
+    """The index of classes with a page: name, linked, and summary."""
+    rows = ["| Class | Summary |", "| --- | --- |"]
+    for symbol in symbols:
+        rows.append(
+            f"| [`{symbol.name}`]({class_links[symbol.qualname]}) | "
+            f"{render.table_cell(render.summary(symbol.obj))} |"
+        )
+    return "\n".join(rows)
+
+
+def render_symbols(
+    symbols: list[Symbol], entries: list[dict], level: int, class_links: dict[str, str]
+) -> list[str]:
+    """The Markdown of the symbols of a module page, sorted by name: the index of its
+    classes, which have their own page, then its enumerations, functions and
+    constants."""
     parts = []
-    for kind, title in SYMBOL_SECTIONS:
-        of_kind = sorted((s for s in symbols if s.kind == kind), key=lambda s: s.name.lower())
-        if not of_kind:
-            continue
-        parts.append(f"{'#' * (level - 1)} {title}")
-        for symbol in of_kind:
-            if kind == "class":
-                parts.append(render.render_class(symbol.obj, symbol.qualname, entries, level))
-            elif kind == "function":
-                functions = symbol.overloads or [symbol.obj]
-                extra = ""
-                if symbol.overloads and symbol.obj is not None and symbol.obj.docstring:
-                    extra = render.docstring_to_markdown(symbol.obj.docstring.value)
-                parts.append(
-                    render.render_function(
-                        symbol.name, functions, symbol.qualname, entries, level, extra_docstring=extra
-                    )
+    by_name = sorted(symbols, key=lambda s: s.name.lower())
+    classes = [s for s in by_name if s.qualname in class_links]
+    if classes:
+        parts += [f"{'#' * (level - 1)} Classes", class_table(classes, class_links)]
+    enums = [s for s in by_name if s.kind == "class" and s.qualname not in class_links]
+    if enums:
+        parts.append(f"{'#' * (level - 1)} Enumerations")
+        parts += [render.render_class(s.obj, s.qualname, entries, level) for s in enums]
+    functions = [s for s in by_name if s.kind == "function"]
+    if functions:
+        parts.append(f"{'#' * (level - 1)} Functions")
+        for symbol in functions:
+            extra = ""
+            if symbol.overloads and symbol.obj is not None and symbol.obj.docstring:
+                extra = render.docstring_to_markdown(symbol.obj.docstring.value)
+            parts.append(
+                render.render_function(
+                    symbol.name,
+                    symbol.overloads or [symbol.obj],
+                    symbol.qualname,
+                    entries,
+                    level,
+                    extra_docstring=extra,
                 )
-            else:
-                parts.append(
-                    render.render_attribute(symbol.obj, symbol.qualname, entries, level, kind="attribute")
-                )
+            )
+    constants = [s for s in by_name if s.kind == "attribute"]
+    if constants:
+        parts.append(f"{'#' * (level - 1)} Constants")
+        parts += [
+            render.render_attribute(s.obj, s.qualname, entries, level, kind="attribute") for s in constants
+        ]
     return parts
+
+
+def counts(symbols: list[Symbol]) -> str:
+    """What a list of symbols holds: `12 classes, 1 function`."""
+    found = []
+    for kind, (one, several) in SYMBOL_NAMES.items():
+        count = sum(s.kind == kind for s in symbols)
+        if count:
+            found.append(f"{count} {one if count == 1 else several}")
+    return ", ".join(found)
 
 
 def page_title(module: Module) -> str:
     """The title of the page of a package: the Vease client is not the Vease app."""
     return f"{module.title} Python client" if module.section == "vease" else module.title
+
+
+def api_name(module: Module) -> str:
+    return "Vease Python client" if module.section == "vease" else "Python API"
 
 
 def front_matter(module: Module, version: str, subtitle: str = "", summary: str = "") -> str:
@@ -271,57 +346,111 @@ def front_matter(module: Module, version: str, subtitle: str = "", summary: str 
     return render.front_matter(title, f"{description}: {summary}" if summary else f"{description}.")
 
 
-def page_header(module: Module, version: str, subtitle: str = "", summary: str = "") -> str:
-    heading = f"# {page_title(module)}" + (f": {subtitle}" if subtitle else "")
+def generated_from(module: Module, version: str) -> str:
+    """Where a page comes from and how to get it; agents.mjs reads the install command."""
     return (
-        f"{front_matter(module, version, subtitle, summary)}\n\n{heading}\n\n"
         f"Generated from {module.name} {version}: "
         f"`pip install {module.name}=={version}`, then `import {module.import_name}`."
     )
 
 
+def page_header(module: Module, version: str, subtitle: str = "", summary: str = "") -> str:
+    heading = f"# {page_title(module)}" + (f": {subtitle}" if subtitle else "")
+    return f"{front_matter(module, version, subtitle, summary)}\n\n{heading}\n\n{generated_from(module, version)}"
+
+
+def render_class_page(
+    module: Module, version: str, symbol: Symbol, module_link: tuple[str, str], entries: list[dict]
+) -> str:
+    """The page of a class: `SurfaceMesh3D — Python API (opengeode-core 20.8.0)`, the
+    module page it is listed on, then the class (render.render_class_page)."""
+    release = f"{module.name} {version}"
+    summary = render.summary(symbol.obj, render.DESCRIPTION_LENGTH)
+    description = f"Python class {symbol.qualname} of {release}" + (f": {summary}" if summary else ".")
+    module_title, link = module_link
+    facts = [f"Module: [{module_title}]({link})", generated_from(module, version)]
+    body = render.render_class_page(symbol.obj, symbol.qualname, entries, facts)
+    title = f"{symbol.name} — {api_name(module)} ({release})"
+    return f"{render.front_matter(title, description)}\n\n{body}\n"
+
+
+def section_heading(section: str) -> str:
+    """The heading of the symbols of an extra module, with the module as anchor."""
+    return render.heading(2, f"`{section}`", render.anchor_id(section))
+
+
 def render_package(
     module: Module, version: str, package: griffe.Module, symbols: list[Symbol], path: Path, link: str
 ) -> list[Page]:
-    """The page of a package, or its overview and one page per submodule when too large."""
+    """The pages of a package: its page, one page per submodule when that page is
+    larger than SPLIT_BYTES, then one page per class (has_page) under
+    <path without .md>/<class name>.md."""
     docstring = package.docstring.value if package.docstring else ""
     body_doc = render.docstring_to_markdown(docstring, heading_level=2) if docstring.strip() else ""
     overview = [page_header(module, version, summary=render.plain_text(body_doc))]
     if body_doc:
         overview.append(body_doc)
 
+    groups = sorted({s.group for s in symbols if s.group and not s.section})
+    slugs = class_slugs(symbols, set())
+    class_links = {qualname: f"{link}/{slug}" for qualname, slug in slugs.items()}
+    # The page each class is listed on, with its title
+    module_of: dict[str, tuple[str, str]] = {}
+
     entries: list[dict] = []
     own = [s for s in symbols if not s.section]
-    body = render_symbols(own, entries, level=3)
+    body = render_symbols(own, entries, 3, class_links)
     for section in sorted({s.section for s in symbols if s.section}):
-        body.append(f"## `{section}`")
-        body += render_symbols([s for s in symbols if s.section == section], entries, level=4)
+        in_section = [s for s in symbols if s.section == section]
+        body.append(section_heading(section))
+        body += render_symbols(in_section, entries, 4, class_links)
+        for symbol in in_section:
+            module_of[symbol.qualname] = (f"`{section}`", f"{link}#{render.anchor_id(section)}")
     markdown = "\n\n".join(overview + body) + "\n"
     if len(markdown.encode()) <= SPLIT_BYTES:
-        return [Page(path, link, markdown, entries)]
+        pages = [Page(path, link, markdown, entries)]
+        for symbol in own:
+            module_of[symbol.qualname] = (page_title(module), link)
+    else:
+        if any(s.section for s in symbols):
+            raise NotImplementedError(f"{module.name}: splitting a page with extra modules")
+        log.info("%s: %d kB, split into one page per submodule", module.name, len(markdown) // 1000)
+        # The submodule pages are next to the class pages
+        slugs = class_slugs(symbols, set(groups))
+        class_links = {qualname: f"{link}/{slug}" for qualname, slug in slugs.items()}
+        pages, contents = [], []
+        for group in groups:
+            in_group = [s for s in own if s.group == group]
+            sub_link, sub_entries = f"{link}/{group}", []
+            sub_markdown = "\n\n".join(
+                [
+                    page_header(module, version, group, counts(in_group)),
+                    *render_symbols(in_group, sub_entries, 3, class_links),
+                ]
+            )
+            pages.append(
+                Page(path.with_suffix("") / f"{group}.md", sub_link, sub_markdown + "\n", sub_entries, "module")
+            )
+            contents.append(f"- [{group}]({sub_link}): {counts(in_group)}")
+            for symbol in in_group:
+                module_of[symbol.qualname] = (f"{page_title(module)}: {group}", sub_link)
+        # The symbols of the package itself stay on the overview
+        overview_entries: list[dict] = []
+        top = [s for s in own if not s.group]
+        top_level = render_symbols(top, overview_entries, 3, class_links)
+        overview_markdown = "\n\n".join([*overview, "## Submodules", "\n".join(contents), *top_level]) + "\n"
+        pages.insert(0, Page(path, link, overview_markdown, overview_entries))
+        for symbol in top:
+            module_of[symbol.qualname] = (page_title(module), link)
 
-    if any(s.section for s in symbols):
-        raise NotImplementedError(f"{module.name}: splitting a page with extra modules")
-    log.info("%s: %d kB, split into one page per submodule", module.name, len(markdown) // 1000)
-    pages, contents = [], ["## Submodules"]
-    for group in sorted({s.group for s in own if s.group}):
-        in_group = [s for s in own if s.group == group]
-        sub_link, sub_entries = f"{link}/{group}", []
-        counts = ", ".join(
-            f"{sum(s.kind == kind for s in in_group)} {title.lower()}"
-            for kind, title in SYMBOL_SECTIONS
-            if any(s.kind == kind for s in in_group)
+    for symbol in sorted((s for s in symbols if s.qualname in slugs), key=lambda s: s.qualname):
+        class_entries: list[dict] = []
+        markdown = render_class_page(module, version, symbol, module_of[symbol.qualname], class_entries)
+        page_path = path.with_suffix("") / f"{slugs[symbol.qualname]}.md"
+        pages.append(
+            Page(page_path, class_links[symbol.qualname], markdown, class_entries, "class", symbol.qualname)
         )
-        sub_markdown = "\n\n".join(
-            [page_header(module, version, group, counts), *render_symbols(in_group, sub_entries, 3)]
-        )
-        pages.append(Page(path.with_suffix("") / f"{group}.md", sub_link, sub_markdown + "\n", sub_entries))
-        contents.append(f"- [{group}]({sub_link}): {counts}")
-    # The symbols of the package itself stay on the overview
-    overview_entries: list[dict] = []
-    top_level = render_symbols([s for s in own if not s.group], overview_entries, level=3)
-    overview_markdown = "\n\n".join([*overview, "\n".join(contents), *top_level]) + "\n"
-    return [Page(path, link, overview_markdown, overview_entries), *pages]
+    return pages
 
 
 # --- main -------------------------------------------------------------------
@@ -336,6 +465,7 @@ def clean_outputs() -> None:
         shutil.rmtree(child) if child.is_dir() else child.unlink()
     for name in ("client.md", "sidebar.json"):
         (VEASE_DIR / name).unlink(missing_ok=True)
+    shutil.rmtree(VEASE_DIR / "client", ignore_errors=True)
 
 
 def write_json(path: Path, data: object) -> None:
@@ -344,11 +474,38 @@ def write_json(path: Path, data: object) -> None:
 
 
 def sidebar_item(module: Module, pages: list[Page]) -> dict:
+    """A package and its submodule pages. The class pages are not in the sidebar, which
+    VitePress writes into every page of the site (see cpp_ref.sidebar): the package and
+    submodule pages list them."""
     item: dict = {"text": module.title, "link": pages[0].link}
-    if len(pages) > 1:
+    submodules = [page for page in pages if page.kind == "module"]
+    if submodules:
         item["collapsed"] = True
-        item["items"] = [{"text": page.path.stem, "link": page.link} for page in pages[1:]]
+        item["items"] = [{"text": page.path.stem, "link": page.link} for page in submodules]
     return item
+
+
+def symbol_index(pages_of: dict[str, list[Page]]) -> tuple[dict[str, dict], dict[str, str]]:
+    """The index of the symbols of the pages of each package, {qualname: name, kind,
+    package, link}, and the links of their definitions, {canonical path: link}. A class
+    with a page links to its page, as in the C++ index; the other symbols to their
+    anchor."""
+    index, links = {}, {}
+    for package, pages in pages_of.items():
+        for page in pages:
+            for entry in page.entries:
+                if entry["qualname"] == page.qualname:
+                    link = page.link
+                else:
+                    link = f"{page.link}#{render.anchor_id(entry['qualname'])}"
+                index[entry["qualname"]] = {
+                    "name": entry["name"],
+                    "kind": entry["kind"],
+                    "package": package,
+                    "link": link,
+                }
+                links.setdefault(entry["canonical"], link)
+    return index, links
 
 
 def main() -> int:
@@ -382,18 +539,7 @@ def main() -> int:
         )
 
     # Index of every documented symbol, then the links between pages through it
-    index, links = {}, {}
-    for module in modules:
-        for page in pages_of[module.name]:
-            for entry in page.entries:
-                link = f"{page.link}#{render.anchor_id(entry['qualname'])}"
-                index[entry["qualname"]] = {
-                    "name": entry["name"],
-                    "kind": entry["kind"],
-                    "package": module.name,
-                    "link": link,
-                }
-                links.setdefault(entry["canonical"], link)
+    index, links = symbol_index(pages_of)
 
     def canonicalize(path: str) -> str:
         try:
@@ -402,15 +548,23 @@ def main() -> int:
         except Exception:  # noqa: BLE001 - not a documented symbol: no link
             return path
 
-    count, total = 0, 0
+    count, total, largest = 0, 0, (0, "")
     for module in modules:
         for page in pages_of[module.name]:
             markdown = render.resolve_links(page.markdown, links, canonicalize)
             page.path.parent.mkdir(parents=True, exist_ok=True)
             page.path.write_text(markdown)
             count += 1
-            total += len(markdown.encode())
-            log.info("%s: %d kB", page.path.relative_to(ROOT), len(markdown) // 1000)
+            size = len(markdown.encode())
+            total += size
+            if page.kind == "class":
+                largest = max(largest, (size, str(page.path.relative_to(ROOT))))
+            else:
+                log.info("%s: %d kB", page.path.relative_to(ROOT), size // 1000)
+        classes = sum(page.kind == "class" for page in pages_of[module.name])
+        log.info("%s: %d class pages", module.name, classes)
+    if largest[1]:
+        log.info("largest class page: %s, %d kB", largest[1], largest[0] // 1000)
 
     sections = versions.load_sections()
     write_json(

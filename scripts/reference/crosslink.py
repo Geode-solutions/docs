@@ -10,7 +10,11 @@ index (members, aliases, free functions) are not matched. Under the heading of e
 matched class comes one line:
 
     C++: [`geode::SurfaceMesh`](/reference/cpp/opengeode-core/SurfaceMesh)
-    Python: [`SurfaceMesh2D`](...), [`SurfaceMesh3D`](...)
+    Python: [`SurfaceMesh2D`](/reference/python/opengeode-core/SurfaceMesh2D), [`SurfaceMesh3D`](...)
+
+A class with its own page (C++, and Python but the enumerations) is linked to that page,
+and its line goes under the page title; a class within a page (a nested class) is linked
+to its anchor, and its line goes under its heading.
 
 Each line ends with the CROSSLINK marker: a run first removes the lines of the previous
 one, so running it again changes nothing.
@@ -79,7 +83,7 @@ def python_line(qualnames: list[str], python_index: dict[str, dict]) -> str:
 def _heading_end(text: str, anchor: str | None) -> int | None:
     """The end of the heading line of an anchor (of the page title without anchor)."""
     if anchor is None:
-        found = re.search(r"^# [^\n]*", text, re.M)
+        found = re.search(r"^(# [^\n]*|<h1[ >][^\n]*)$", text, re.M)
     else:
         escaped = re.escape(anchor)
         found = re.search(rf"^(#{{1,6}} [^\n]* \{{#{escaped}\}}|<h[1-6] id=\"{escaped}\"[^\n]*)$", text, re.M)

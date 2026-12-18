@@ -122,7 +122,7 @@ assert surface.nb_polygons() == 6
 
 A polygon is an ordered list of vertices. Polygon 0 is made of the vertices 6, 5, 8, 9
 and 10. Each position in a polygon is a
-[`PolygonVertex`](/reference/python/opengeode-core/mesh#opengeode.PolygonVertex): the
+[`PolygonVertex`](/reference/python/opengeode-core/PolygonVertex): the
 polygon index and the local index of the vertex in the polygon.
 [`polygon_vertex`](/reference/cpp/opengeode-core/SurfaceMesh#geode.SurfaceMesh.polygon_vertex)
 returns the vertex at that position:
