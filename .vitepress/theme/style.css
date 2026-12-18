@@ -152,7 +152,7 @@
 
 :root .VPButton.medium,
 :root .VPButton.big,
-.DocSearch-Button {
+:root .nav-search-btn-wait {
   border-radius: var(--geode-radius-control);
 }
 

@@ -1,6 +1,53 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
+import { pagefindPlugin } from "vitepress-plugin-pagefind";
+
+const referenceDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../reference");
+
+// A sidebar fragment: a JSON array of sidebar items, written by a reference generator.
+// A missing or empty file holds no items.
+function readSidebarFragment(file) {
+  if (!fs.existsSync(file)) return [];
+  const content = fs.readFileSync(file, "utf-8").trim();
+  if (!content) return [];
+  const items = JSON.parse(content);
+  if (!Array.isArray(items)) {
+    throw new Error(`${file}: a sidebar fragment must be a JSON array of sidebar items`);
+  }
+  return items;
+}
+
+// Sidebar items of reference/<section>: its landing page, then the fragments
+// reference/<section>/sidebar.json and reference/<section>/*/sidebar.json, by path.
+// Before generation, only the landing page.
+function referenceSidebar(section) {
+  const dir = path.join(referenceDir, section);
+  const subdirs = fs.existsSync(dir)
+    ? fs
+        .readdirSync(dir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort()
+    : [];
+  const fragments = [
+    path.join(dir, "sidebar.json"),
+    ...subdirs.map((subdir) => path.join(dir, subdir, "sidebar.json")),
+  ];
+  return [
+    { text: "Overview", link: `/reference/${section}/` },
+    ...fragments.flatMap(readSidebarFragment),
+  ];
+}
+
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
+  vite: {
+    // Pagefind indexes the built site at the end of `vitepress build`, so there is no
+    // separate indexing script. The language label of code blocks is not indexed.
+    plugins: [pagefindPlugin({ excludeSelector: ["div[class*='language-'] > span.lang"] })],
+  },
   head: [
     ["link", { rel: "icon", href: "/favicon.ico", sizes: "any" }],
     ["link", { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" }],
@@ -20,13 +67,11 @@ export default defineConfig({
     },
     logo: { light: "/logo-light.svg", dark: "/logo-dark.svg", alt: "Geode-solutions" },
     siteTitle: false,
-    search: {
-      provider: "local",
-    },
     // https://vitepress.dev/reference/default-theme-config
     nav: [
       { text: "Home", link: "/index" },
       { text: "Guides", link: "/guides" },
+      { text: "Reference", link: "/reference/" },
     ],
 
     sidebar: {
@@ -38,7 +83,6 @@ export default defineConfig({
             { text: "Meshes", link: "/guides/meshes" },
             { text: "Attributes", link: "/guides/attributes" },
             { text: "Builders", link: "/guides/builders" },
-            { text: "Supported file formats", link: "/guides/formats" },
           ],
         },
         {
@@ -54,6 +98,15 @@ export default defineConfig({
               link: "/guides/how-to-link-with-opengeode-io",
             },
           ],
+        },
+      ],
+      "/reference/": [
+        { text: "C++ API", items: referenceSidebar("cpp") },
+        { text: "Python API", items: referenceSidebar("python") },
+        { text: "Vease", items: referenceSidebar("vease") },
+        {
+          text: "File formats",
+          items: [{ text: "Supported file formats", link: "/reference/formats" }],
         },
       ],
     },
