@@ -104,26 +104,34 @@ export default defineConfig({
     sidebar: {
       "/guides": [
         {
-          text: "User",
+          text: "Start",
           items: [
-            { text: "Models", link: "/guides/models" },
-            { text: "Meshes", link: "/guides/meshes" },
-            { text: "Attributes", link: "/guides/attributes" },
-            { text: "Builders", link: "/guides/builders" },
+            { text: "Install", link: "/guides/install" },
+            { text: "Concepts", link: "/guides/concepts" },
           ],
         },
         {
-          text: "Developer",
+          text: "Use OpenGeode",
           items: [
-            { text: "Compile OpenGeode", link: "/guides/compile-opengeode" },
-            { text: "Create OpenGeode module", link: "/guides/create-opengeode-module" },
-            { text: "Compile OpenGeode module", link: "/guides/compile-opengeode-module" },
-            { text: "Use OpenGeode binding", link: "/guides/use-opengeode-binding" },
-            { text: "Get OpenGeode code", link: "/guides/get-opengeode-code" },
-            {
-              text: "How to link with OpenGeode-IO",
-              link: "/guides/how-to-link-with-opengeode-io",
-            },
+            { text: "Meshes", link: "/guides/meshes" },
+            { text: "Builders", link: "/guides/builders" },
+            { text: "Attributes", link: "/guides/attributes" },
+            { text: "Models", link: "/guides/models" },
+            { text: "Load and save files", link: "/guides/files" },
+          ],
+        },
+        {
+          text: "Modules",
+          items: [
+            { text: "Geological models", link: "/guides/geosciences" },
+            { text: "Check validity", link: "/guides/inspector" },
+          ],
+        },
+        {
+          text: "C++",
+          items: [
+            { text: "Use OpenGeode in a C++ project", link: "/guides/cpp-project" },
+            { text: "Create an OpenGeode module", link: "/guides/create-opengeode-module" },
           ],
         },
       ],

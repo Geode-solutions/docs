@@ -1,8 +1,42 @@
-# User and Developer Guides
-Welcome to the Guides Documentation section, a comprehensive resource for understanding and utilizing our projects. This section is divided into two primary categories:
+---
+title: "Guides — OpenGeode in C++ and Python"
+description: "Step-by-step guides to OpenGeode and its modules, with C++ and Python code side by side: install, meshes, builders, attributes, models, files, geological models, validity checks, C++ projects and modules."
+---
 
-## User Guides
-Our User Guides are designed to provide practical and detailed instructions for effectively using Geode-solutions software. Whether you are a novice or an experienced user, these guides offer insights into installation, configuration, and advanced usage scenarios. Explore these guides to optimize your workflows and achieve optimal results.
+# Guides
 
-## Developer Guides
-Our Developer Guides are tailored for those interested in contributing to and extending Geode-solutions projects. These guides delve deep into the codebase, elucidate architectural nuances, and explain how to enhance our software to suit your specific requirements. Whether you are an experienced developer or just starting out, these resources will facilitate your participation in our community.
+The guides explain OpenGeode and its open-source modules, with each example in C++ and
+in Python. Their code is tested against the released versions listed on the
+[Reference](/reference/#install) page. The [Reference](/reference/) documents every
+class and function.
+
+## Start
+
+- [Install](/guides/install): the Python wheels and the C++ packages, and the platforms
+  they support.
+- [Concepts](/guides/concepts): the words of OpenGeode, in one page.
+
+## Use OpenGeode
+
+- [Meshes](/guides/meshes): the mesh types and how to walk a mesh: vertices, polygons,
+  edges, adjacencies, borders.
+- [Builders](/guides/builders): create and modify meshes and models.
+- [Attributes](/guides/attributes): store values on the elements of a mesh.
+- [Models](/guides/models): BRep, Section and Wire: components, relationships,
+  collections and unique vertices.
+- [Load and save files](/guides/files): the native formats and the formats of
+  OpenGeode-IO.
+
+## Modules
+
+- [Geological models](/guides/geosciences): the StructuralModel of
+  OpenGeode-Geosciences: horizons, faults and stratigraphic units.
+- [Check validity](/guides/inspector): find the issues of a mesh or a model with
+  OpenGeode-Inspector.
+
+## C++
+
+- [Use OpenGeode in a C++ project](/guides/cpp-project): CMake packages, targets, library
+  initialization, and how to compile from the sources.
+- [Create an OpenGeode module](/guides/create-opengeode-module): your own C++ library on
+  top of OpenGeode.

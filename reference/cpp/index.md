@@ -9,8 +9,9 @@ The classes and functions of the public C++ headers of each module, with their d
 ## Install
 
 Pre-compiled packages are attached to each
-[OpenGeode release on GitHub](https://github.com/Geode-solutions/OpenGeode/releases). To build
-from the sources instead, follow [Compile OpenGeode](/guides/compile-opengeode).
+[OpenGeode release on GitHub](https://github.com/Geode-solutions/OpenGeode/releases).
+[Use OpenGeode in a C++ project](/guides/cpp-project) shows how to use them with CMake, and
+how to build from the sources instead.
 
 ## Example
 

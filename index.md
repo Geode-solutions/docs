@@ -13,5 +13,19 @@ hero:
     - theme: alt
       text: Reference
       link: /reference/
+
+features:
+  - title: Install
+    details: Python wheels for Linux and Windows, C++ packages for Ubuntu, RHEL and Windows.
+    link: /guides/install
+  - title: Meshes and models
+    details: Points, curves, surfaces, solids, and the BRep and Section models built from them.
+    link: /guides/meshes
+  - title: C++ and Python
+    details: The guides give each example in both languages, tested against the released versions.
+    link: /guides
+  - title: Reference
+    details: Every class and function of the C++ and Python APIs, and the supported file formats.
+    link: /reference/
 ---
 
