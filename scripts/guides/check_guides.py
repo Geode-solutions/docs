@@ -26,6 +26,10 @@ index this script reads in .reference-cache, and the reference pages:
     reader's program does.
   --skip-python --skip-reference --compile checks the C++ code alone, without the
   generated reference.
+- The CMake table (cmake-targets.yml, which the C++ project guide includes and the
+  compilation links with): each library is a class of the C++ reference and each folder
+  holds documented headers; with --compile, each package of the table installed under
+  the prefixes has exactly the imported targets the table lists.
 
 The info string of a block may hold `no-run` after the language (```python no-run
 [Python]): the block is shown but neither run nor compiled. Use it only for the code that
@@ -45,6 +49,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 GUIDES_DIR = ROOT / "guides"
 CACHE_DIR = ROOT / ".reference-cache"
@@ -56,26 +62,29 @@ PYTHON_LANGS = frozenset({"python", "py"})
 CPP_LANGS = frozenset({"cpp", "c++"})
 NO_RUN = "no-run"
 
-# The CMake package and imported target of the headers under geode/<prefix>/, longest
-# prefix first. The same table is in guides/cpp-project.md.
-CMAKE_TARGETS = (
-    ("geosciences_io/mesh", "OpenGeode-GeosciencesIO", "OpenGeode-GeosciencesIO::mesh"),
-    ("geosciences_io/model", "OpenGeode-GeosciencesIO", "OpenGeode-GeosciencesIO::model"),
-    ("geosciences/explicit", "OpenGeode-Geosciences", "OpenGeode-Geosciences::explicit"),
-    ("geosciences/implicit", "OpenGeode-Geosciences", "OpenGeode-Geosciences::implicit"),
-    ("geosciences/simulation", "OpenGeode-Geosciences", "OpenGeode-Geosciences::simulation"),
-    ("inspector/validity", "OpenGeode-Inspector", "OpenGeode-Inspector::validity"),
-    ("inspector/inspection", "OpenGeode-Inspector", "OpenGeode-Inspector::inspection"),
-    ("io/image", "OpenGeode-IO", "OpenGeode-IO::image"),
-    ("io/mesh", "OpenGeode-IO", "OpenGeode-IO::mesh"),
-    ("io/model", "OpenGeode-IO", "OpenGeode-IO::model"),
-    ("io/time_series", "OpenGeode-IO", "OpenGeode-IO::time_series"),
-    ("basic", "OpenGeode", "OpenGeode::basic"),
-    ("geometry", "OpenGeode", "OpenGeode::geometry"),
-    ("image", "OpenGeode", "OpenGeode::image"),
-    ("mesh", "OpenGeode", "OpenGeode::mesh"),
-    ("model", "OpenGeode", "OpenGeode::model"),
-)
+CMAKE_TARGETS_FILE = Path(__file__).resolve().parent / "cmake-targets.yml"
+
+
+@dataclass(frozen=True)
+class CMakeTarget:
+    """The CMake package, imported target and library of the headers geode/<headers>/."""
+
+    headers: str
+    package: str
+    target: str
+    library: str
+
+
+def load_cmake_targets(path: Path = CMAKE_TARGETS_FILE) -> tuple[CMakeTarget, ...]:
+    """The table of cmake-targets.yml, also written into guides/cpp-project.md by
+    scripts/cmake-targets-table.mjs: its one source. Longest folder first."""
+    entries = yaml.safe_load(path.read_text(encoding="utf-8"))["targets"]
+    targets = tuple(CMakeTarget(**entry) for entry in entries)
+    return tuple(sorted(targets, key=lambda target: -len(target.headers)))
+
+
+# The CMake package and imported target of the headers under geode/<prefix>/
+CMAKE_TARGETS = tuple((target.headers, target.package, target.target) for target in load_cmake_targets())
 
 # The open-source C++ packages of the guides, as named in .reference-cache/cpp
 CPP_PACKAGES = (
@@ -459,6 +468,52 @@ def compile_page(page: Page, prefixes: list[Path], work: Path, timeout: int) -> 
     return errors
 
 
+def check_targets_reference(index: dict[str, dict], headers: set[str]) -> list[str]:
+    """The errors of cmake-targets.yml against the C++ reference: each library is a
+    documented class, and each folder holds documented headers."""
+    errors = []
+    for target in load_cmake_targets():
+        if index.get(target.library, {}).get("kind") != "class":
+            errors.append(f"{CMAKE_TARGETS_FILE.name}: {target.library} is not a class of the C++ reference")
+        if not any(header.startswith(f"geode/{target.headers}/") for header in headers):
+            errors.append(f"{CMAKE_TARGETS_FILE.name}: no documented header in geode/{target.headers}/")
+    return errors
+
+
+IMPORTED_TARGET_RE = re.compile(r"add_library\(\s*([\w-]+::[\w-]+)\s+\w+\s+IMPORTED")
+
+
+def installed_targets(prefixes: list[Path]) -> dict[str, set[str]]:
+    """The imported targets of the CMake packages installed under the prefixes, by
+    package: the add_library(... IMPORTED) of their <package>_<target>_target.cmake."""
+    found: dict[str, set[str]] = {}
+    for prefix in prefixes:
+        for path in sorted(prefix.glob("lib*/cmake/*/*_target.cmake")):
+            package = path.parent.name
+            text = path.read_text(encoding="utf-8", errors="replace")
+            found.setdefault(package, set()).update(IMPORTED_TARGET_RE.findall(text))
+    return found
+
+
+def check_targets_installed(prefixes: list[Path]) -> list[str]:
+    """The errors of cmake-targets.yml against the CMake packages installed under the
+    prefixes: the table lists exactly the imported targets of each package it names
+    that is installed there."""
+    installed = installed_targets(prefixes)
+    listed: dict[str, set[str]] = {}
+    for target in load_cmake_targets():
+        listed.setdefault(target.package, set()).add(target.target)
+    errors = []
+    for package, targets in listed.items():
+        if package not in installed:
+            continue
+        for missing in sorted(targets - installed[package]):
+            errors.append(f"{CMAKE_TARGETS_FILE.name}: {missing} is not a target of the installed {package}")
+        for extra in sorted(installed[package] - targets):
+            errors.append(f"{CMAKE_TARGETS_FILE.name}: the installed {package} has the target {extra}, not listed")
+    return errors
+
+
 # --- Links ---------------------------------------------------------------------------
 
 
@@ -558,6 +613,10 @@ def main(argv: list[str] | None = None) -> int:
     headers = documented_headers() if check_cpp else set()
 
     errors = []
+    if check_cpp:
+        errors += check_targets_reference(index, headers)
+    if args.compile:
+        errors += check_targets_installed([prefix.resolve() for prefix in args.compile])
     counts = {"python": 0, "python no-run": 0, "cpp": 0, "cpp no-run": 0}
     work = args.work_dir or Path(tempfile.mkdtemp(prefix="guides-cpp-"))
     for page in pages:

@@ -113,11 +113,58 @@ def test_cmake_target():
     assert check_guides.cmake_target("other/header.hpp") is None
 
 
-def test_the_targets_table_of_the_cpp_project_guide():
-    """guides/cpp-project.md lists the same targets as the checker."""
+def test_the_cpp_project_guide_includes_the_generated_table():
+    """guides/cpp-project.md has no table of its own: it includes the one of
+    cmake-targets.yml (scripts/cmake-targets-table.mjs)."""
     text = (check_guides.GUIDES_DIR / "cpp-project.md").read_text(encoding="utf-8")
-    rows = re.findall(r"^\| `geode/([\w/]+)/\.\.\.` +\| `([\w-]+)` +\| `([\w:-]+)` +\|", text, re.MULTILINE)
-    assert sorted(rows) == sorted(check_guides.CMAKE_TARGETS)
+    assert "<!--@include: ./_partials/cmake-targets.md-->" in text
+    assert "| `geode/" not in text
+
+
+def test_the_targets_table_is_complete_and_longest_folder_first():
+    targets = check_guides.load_cmake_targets()
+    assert len(targets) == len({target.headers for target in targets}) == 16
+    lengths = [len(target.headers) for target in targets]
+    assert lengths == sorted(lengths, reverse=True)
+    for target in targets:
+        assert target.target.startswith(f"{target.package}::")
+        assert target.library.startswith("geode::OpenGeode") and target.library.endswith("Library")
+    assert check_guides.CMAKE_TARGETS[0] == (targets[0].headers, targets[0].package, targets[0].target)
+
+
+def test_check_targets_reference():
+    targets = check_guides.load_cmake_targets()
+    index = {target.library: {"kind": "class"} for target in targets}
+    headers = {f"geode/{target.headers}/common.hpp" for target in targets}
+    assert check_guides.check_targets_reference(index, headers) == []
+    del index["geode::OpenGeodeMeshLibrary"]
+    headers.discard("geode/io/time_series/common.hpp")
+    assert sorted(check_guides.check_targets_reference(index, headers)) == [
+        "cmake-targets.yml: geode::OpenGeodeMeshLibrary is not a class of the C++ reference",
+        "cmake-targets.yml: no documented header in geode/io/time_series/",
+    ]
+
+
+def test_check_targets_installed(tmp_path):
+    def install(package, *names):
+        directory = tmp_path / "lib" / "cmake" / package
+        directory.mkdir(parents=True)
+        for name in names:
+            (directory / f"{package}_{name}_target.cmake").write_text(
+                f"add_library({package}::{name} SHARED IMPORTED)\nset_target_properties({package}::{name})\n"
+            )
+
+    install("OpenGeode", "basic", "geometry", "mesh", "model", "image")
+    install("OpenGeode-IO", "mesh", "model", "image", "time_series")
+    assert check_guides.check_targets_installed([tmp_path]) == []
+    install("OpenGeode-Inspector", "validity", "inspection", "topology")
+    assert check_guides.check_targets_installed([tmp_path]) == [
+        "cmake-targets.yml: the installed OpenGeode-Inspector has the target OpenGeode-Inspector::topology, not listed"
+    ]
+    (tmp_path / "lib/cmake/OpenGeode/OpenGeode_image_target.cmake").unlink()
+    assert "cmake-targets.yml: OpenGeode::image is not a target of the installed OpenGeode" in (
+        check_guides.check_targets_installed([tmp_path])
+    )
 
 
 def test_is_declaration():

@@ -18,6 +18,9 @@ public/apple-touch-icon.png
 # Included in pages: the install table, generated from scripts/reference/modules.yml by
 # scripts/install-table.mjs, and the format tables, copied by scripts/formats-table.mjs
 /reference/_partials/
+# Included in guides/cpp-project.md: the CMake table, generated from
+# scripts/guides/cmake-targets.yml by scripts/cmake-targets-table.mjs
+/guides/_partials/
 # Headers of the commercial C++ packages: never in .reference-cache, which CI caches
 /.reference-commercial/
 # Python environment and caches of the reference generators

@@ -27,24 +27,7 @@ files. Extract each one, and give their folders to CMake in `CMAKE_PREFIX_PATH`.
 
 ## CMake packages and targets
 
-| Headers                            | CMake package             | Target                              | Library to initialize                          |
-| ---------------------------------- | ------------------------- | ----------------------------------- | ---------------------------------------------- |
-| `geode/basic/...`                  | `OpenGeode`               | `OpenGeode::basic`                  | `geode::OpenGeodeBasicLibrary`                 |
-| `geode/geometry/...`               | `OpenGeode`               | `OpenGeode::geometry`               | `geode::OpenGeodeGeometryLibrary`              |
-| `geode/mesh/...`                   | `OpenGeode`               | `OpenGeode::mesh`                   | `geode::OpenGeodeMeshLibrary`                  |
-| `geode/model/...`                  | `OpenGeode`               | `OpenGeode::model`                  | `geode::OpenGeodeModelLibrary`                 |
-| `geode/image/...`                  | `OpenGeode`               | `OpenGeode::image`                  | `geode::OpenGeodeImageLibrary`                 |
-| `geode/io/mesh/...`                | `OpenGeode-IO`            | `OpenGeode-IO::mesh`                | `geode::OpenGeodeIOMeshLibrary`                |
-| `geode/io/model/...`               | `OpenGeode-IO`            | `OpenGeode-IO::model`               | `geode::OpenGeodeIOModelLibrary`               |
-| `geode/io/image/...`               | `OpenGeode-IO`            | `OpenGeode-IO::image`               | `geode::OpenGeodeIOImageLibrary`               |
-| `geode/io/time_series/...`         | `OpenGeode-IO`            | `OpenGeode-IO::time_series`         | `geode::OpenGeodeIOTimeSeriesLibrary`          |
-| `geode/geosciences/explicit/...`   | `OpenGeode-Geosciences`   | `OpenGeode-Geosciences::explicit`   | `geode::OpenGeodeGeosciencesExplicitLibrary`   |
-| `geode/geosciences/implicit/...`   | `OpenGeode-Geosciences`   | `OpenGeode-Geosciences::implicit`   | `geode::OpenGeodeGeosciencesImplicitLibrary`   |
-| `geode/geosciences/simulation/...` | `OpenGeode-Geosciences`   | `OpenGeode-Geosciences::simulation` | `geode::OpenGeodeGeosciencesSimulationLibrary` |
-| `geode/geosciences_io/mesh/...`    | `OpenGeode-GeosciencesIO` | `OpenGeode-GeosciencesIO::mesh`     | `geode::OpenGeodeGeosciencesIOMeshLibrary`     |
-| `geode/geosciences_io/model/...`   | `OpenGeode-GeosciencesIO` | `OpenGeode-GeosciencesIO::model`    | `geode::OpenGeodeGeosciencesIOModelLibrary`    |
-| `geode/inspector/inspection/...`   | `OpenGeode-Inspector`     | `OpenGeode-Inspector::inspection`   | `geode::OpenGeodeInspectorInspectionLibrary`   |
-| `geode/inspector/validity/...`     | `OpenGeode-Inspector`     | `OpenGeode-Inspector::validity`     | `geode::OpenGeodeInspectorValidityLibrary`     |
+<!--@include: ./_partials/cmake-targets.md-->
 
 A target brings the targets it depends on: linking `OpenGeode::model` also links
 `OpenGeode::mesh`, `OpenGeode::geometry` and `OpenGeode::basic`. The header of each
