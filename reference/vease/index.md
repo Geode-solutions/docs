@@ -53,5 +53,6 @@ print(vease.data.list())
 vease.close()
 ```
 
-The [client reference](/reference/vease/client) lists every entry point, its parameters and
-what it returns.
+The [client reference](/reference/vease/client) lists the classes and functions of the
+client; each class has its own page, with the parameters of its methods and what they
+return, starting with [`Vease`](/reference/vease/client/Vease).

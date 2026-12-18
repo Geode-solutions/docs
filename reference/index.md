@@ -12,9 +12,11 @@ The reference of the Geode-solutions APIs, generated from the sources of each ec
 - [File formats](/reference/formats): the native and supported file formats.
 
 The pages of a package say which version they were generated from. For programs and AI
-agents, [`/llms.txt`](/llms.txt) lists every section, the documented versions and the
-pages of each package, and [`/symbols.json`](/symbols.json) gives the page of any C++ or
-Python name.
+agents, [`/llms.txt`](/llms.txt) lists every section and the documented versions, each
+linked to the index of its package, `/llms/<package>.txt`. That index gives how to install
+the package, the guides that use it and its lists of pages by language,
+`/llms/<package>/<cpp|python|http>.txt`. [`/symbols.json`](/symbols.json) gives the page
+of any C++ or Python name.
 
 ## Install
 
