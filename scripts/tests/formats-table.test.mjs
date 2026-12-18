@@ -10,12 +10,15 @@ import { PLACEHOLDER, writeFormatsTable } from "../formats-table.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
-function tempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "formats-"));
+// A temporary directory, removed after the test
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "formats-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }
 
-test("the generated format tables are copied into the partial", () => {
-  const dir = tempDir();
+test("the generated format tables are copied into the partial", (t) => {
+  const dir = tempDir(t);
   const generated = path.join(dir, "formats.md");
   const output = path.join(dir, "_partials", "formats.md");
   fs.writeFileSync(generated, "## Native file formats\n");
@@ -23,8 +26,8 @@ test("the generated format tables are copied into the partial", () => {
   assert.equal(fs.readFileSync(output, "utf-8"), "## Native file formats\n");
 });
 
-test("without generated tables, the partial says how to generate them", () => {
-  const dir = tempDir();
+test("without generated tables, the partial says how to generate them", (t) => {
+  const dir = tempDir(t);
   const output = path.join(dir, "_partials", "formats.md");
   fs.mkdirSync(path.dirname(output));
   fs.writeFileSync(output, "stale tables\n");
