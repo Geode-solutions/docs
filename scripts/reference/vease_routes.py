@@ -471,7 +471,14 @@ def render_page(
     page: str, sections: dict[tuple[str, ...], list[Route]], version: str, document: dict | None = None
 ) -> str:
     """The page of a route group: by section (object type and part) when it has some."""
+    count = sum(len(routes) for routes in sections.values())
+    where = "directly under /" + CONTROLLER_ID.rstrip("/") if page == GENERAL else f"under /{CONTROLLER_ID}{page}"
     parts = [
+        render.front_matter(
+            f"{page_title(page)} routes — Vease HTTP API (Vease {version})",
+            f"The {count} HTTP route{'s' if count != 1 else ''} of the Vease {version} controller {where}: "
+            "methods, parameters and responses.",
+        ),
         f"# {page_title(page)} routes",
         f"HTTP routes of the Vease controller, from the `vease_schemas.json` of Vease {version}.",
     ]

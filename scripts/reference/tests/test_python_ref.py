@@ -1,6 +1,7 @@
 import pytest
 
 import python_ref
+from versions import Module
 
 
 @pytest.fixture
@@ -53,3 +54,19 @@ def test_install_recreates_a_venv_whose_interpreter_is_gone(venv, tmp_path):
     assert [call[0] for call in calls] == ["venv", "pip"]
     assert site_packages == venv_dir / "lib" / "python3.14" / "site-packages"
     assert not (venv_dir / "lib" / "python3.13").exists()
+
+
+def test_page_titles_name_the_language_package_and_version():
+    opengeode = Module("opengeode-core", "opengeode", "OpenGeode", "open-source")
+    header = python_ref.page_header(opengeode, "20.8.0", "mesh", "12 classes")
+    assert header.startswith(
+        "---\n"
+        'title: "OpenGeode mesh — Python API (opengeode-core 20.8.0)"\n'
+        'description: "Python API of the mesh submodule of opengeode-core 20.8.0 (import opengeode): 12 classes"\n'
+        "---\n\n# OpenGeode: mesh\n\nGenerated from opengeode-core 20.8.0: "
+    )
+    vease = Module("vease", "vease", "Vease", "vease")
+    header = python_ref.page_header(vease, "4.4.0", summary="Drive the Vease app from Python.")
+    assert 'title: "Vease Python client (vease 4.4.0)"' in header
+    assert 'description: "Python API of vease 4.4.0 (import vease): Drive the Vease app from Python."' in header
+    assert "\n# Vease Python client\n" in header

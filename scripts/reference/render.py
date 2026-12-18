@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import html
+import json
 import re
 import textwrap
 from collections.abc import Callable, Iterable
@@ -73,6 +74,41 @@ def heading(level: int, text: str, anchor: str) -> str:
         f'<a class="header-anchor" href="#{anchor}" '
         f'aria-label="Permalink to &quot;{label}&quot;">&#8203;</a></h{level}>'
     )
+
+
+# --- front matter -----------------------------------------------------------
+
+DESCRIPTION_LENGTH = 200
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def plain_text(markdown: str, limit: int = DESCRIPTION_LENGTH) -> str:
+    """The first prose paragraph of rendered Markdown as one line of plain text, for a
+    page description: links as their text, no code spans, emphasis, escapes or HTML, cut
+    at a word boundary past limit characters. Headings, code blocks, tables and lists
+    are skipped."""
+    paragraphs = [paragraph.strip() for paragraph in markdown.strip().split("\n\n")]
+    skipped = ("#", "```", "~~~", "<h", "|", "- ", "* ", "1. ", ">")
+    paragraph = next((found for found in paragraphs if found and not found.startswith(skipped)), "")
+    text = _MARKDOWN_LINK_RE.sub(r"\1", paragraph)
+    text = _TAG_RE.sub("", text).replace("`", "").replace("**", "")
+    text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!<>])", r"\1", text)
+    text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return text
+
+
+def front_matter(title: str, description: str = "", **extra: str) -> str:
+    """A YAML front matter block: the page title and description (the <title> and the
+    meta description of the page), then extra keys written as given. The values are
+    JSON strings, which YAML reads as they are."""
+    lines = [f"title: {json.dumps(title, ensure_ascii=False)}"]
+    if description:
+        lines.append(f"description: {json.dumps(description, ensure_ascii=False)}")
+    lines += [f"{key}: {value}" for key, value in extra.items()]
+    return "---\n" + "\n".join(lines) + "\n---"
 
 
 # --- escaping ---------------------------------------------------------------

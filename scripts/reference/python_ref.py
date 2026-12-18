@@ -255,10 +255,26 @@ def render_symbols(symbols: list[Symbol], entries: list[dict], level: int) -> li
     return parts
 
 
-def page_header(title: str, module: Module, version: str, subtitle: str = "") -> str:
-    heading = f"# {title}" + (f": {subtitle}" if subtitle else "")
+def page_title(module: Module) -> str:
+    """The title of the page of a package: the Vease client is not the Vease app."""
+    return f"{module.title} Python client" if module.section == "vease" else module.title
+
+
+def front_matter(module: Module, version: str, subtitle: str = "", summary: str = "") -> str:
+    """The title and description of a page: `OpenGeode mesh — Python API (opengeode-core
+    20.8.0)`, and what the page documents."""
+    name = page_title(module) + (f" {subtitle}" if subtitle else "")
+    release = f"{module.name} {version}"
+    title = f"{name} ({release})" if module.section == "vease" else f"{name} — Python API ({release})"
+    scope = f"the {subtitle} submodule of {release}" if subtitle else release
+    description = f"Python API of {scope} (import {module.import_name})"
+    return render.front_matter(title, f"{description}: {summary}" if summary else f"{description}.")
+
+
+def page_header(module: Module, version: str, subtitle: str = "", summary: str = "") -> str:
+    heading = f"# {page_title(module)}" + (f": {subtitle}" if subtitle else "")
     return (
-        f"{heading}\n\n"
+        f"{front_matter(module, version, subtitle, summary)}\n\n{heading}\n\n"
         f"Generated from {module.name} {version}: "
         f"`pip install {module.name}=={version}`, then `import {module.import_name}`."
     )
@@ -269,9 +285,10 @@ def render_package(
 ) -> list[Page]:
     """The page of a package, or its overview and one page per submodule when too large."""
     docstring = package.docstring.value if package.docstring else ""
-    overview = [page_header(module.title, module, version)]
-    if docstring.strip():
-        overview.append(render.docstring_to_markdown(docstring, heading_level=2))
+    body_doc = render.docstring_to_markdown(docstring, heading_level=2) if docstring.strip() else ""
+    overview = [page_header(module, version, summary=render.plain_text(body_doc))]
+    if body_doc:
+        overview.append(body_doc)
 
     entries: list[dict] = []
     own = [s for s in symbols if not s.section]
@@ -290,15 +307,15 @@ def render_package(
     for group in sorted({s.group for s in own if s.group}):
         in_group = [s for s in own if s.group == group]
         sub_link, sub_entries = f"{link}/{group}", []
-        sub_markdown = "\n\n".join(
-            [page_header(module.title, module, version, group), *render_symbols(in_group, sub_entries, 3)]
-        )
-        pages.append(Page(path.with_suffix("") / f"{group}.md", sub_link, sub_markdown + "\n", sub_entries))
         counts = ", ".join(
             f"{sum(s.kind == kind for s in in_group)} {title.lower()}"
             for kind, title in SYMBOL_SECTIONS
             if any(s.kind == kind for s in in_group)
         )
+        sub_markdown = "\n\n".join(
+            [page_header(module, version, group, counts), *render_symbols(in_group, sub_entries, 3)]
+        )
+        pages.append(Page(path.with_suffix("") / f"{group}.md", sub_link, sub_markdown + "\n", sub_entries))
         contents.append(f"- [{group}]({sub_link}): {counts}")
     # The symbols of the package itself stay on the overview
     overview_entries: list[dict] = []

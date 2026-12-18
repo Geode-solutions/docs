@@ -5,7 +5,8 @@
 Run after python_ref.py and cpp_ref.py, from their symbol indexes
 (.reference-cache/python-index.json and cpp-index.json). A Python class matches a C++
 class of the same name, or of its name without the dimension suffix (SurfaceMesh3D ->
-SurfaceMesh); a match in the same package is preferred. Under the heading of each
+SurfaceMesh); a match in the same package is preferred. The other symbols of the C++
+index (members, aliases, free functions) are not matched. Under the heading of each
 matched class comes one line:
 
     C++: [`geode::SurfaceMesh`](/reference/cpp/opengeode-core/SurfaceMesh)
@@ -31,6 +32,8 @@ PAGE_DIRS = ("reference/python", "reference/cpp")
 MARKER = "<!-- crosslink -->"
 _MARKER_LINE_RE = re.compile(r"\n\n[^\n]* " + re.escape(MARKER) + r"(?=\n|$)")
 _DIMENSION_RE = re.compile(r"^(.+?)[123]D$")
+# The C++ index also holds the members, aliases and free functions: only classes match
+CPP_CLASS_KINDS = frozenset({"class", "struct", "union"})
 
 log = logging.getLogger("reference.crosslink")
 
@@ -41,7 +44,8 @@ def match(python_index: dict[str, dict], cpp_index: dict[str, dict]) -> tuple[di
     Only the classes of the Python API pages are matched (not the Vease client)."""
     by_name: dict[str, list[str]] = {}
     for qualname, entry in cpp_index.items():
-        by_name.setdefault(entry["name"], []).append(qualname)
+        if entry.get("kind", "class") in CPP_CLASS_KINDS:
+            by_name.setdefault(entry["name"], []).append(qualname)
     python_to_cpp: dict[str, list[str]] = {}
     cpp_to_python: dict[str, list[str]] = {}
     for qualname, entry in sorted(python_index.items()):

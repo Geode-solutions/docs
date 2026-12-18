@@ -388,8 +388,10 @@ def test_render_route_without_parameters_says_so():
 def test_render_page_with_sections_puts_routes_one_level_below():
     groups = vease_routes.group_routes(vease_routes.collect_routes(CONTROLLER))
     markdown = vease_routes.render_page("style", groups["style"], "4.4.0")
-    assert markdown.startswith("# Style routes\n")
-    assert "4.4.0" in markdown.split("\n\n")[1]
+    assert markdown.startswith('---\ntitle: "Style routes — Vease HTTP API (Vease 4.4.0)"\n')
+    assert "description: \"The " in markdown and "under /api/controller/style" in markdown
+    assert "\n---\n\n# Style routes\n" in markdown
+    assert "4.4.0" in markdown.split("\n\n")[2]
     assert "## Mesh: points {#mesh-points}" in markdown
     assert "### POST /api/controller/style/mesh/points/color {#post-style-mesh-points-color}" in markdown
     flat = vease_routes.render_page("data", groups["data"], "4.4.0")

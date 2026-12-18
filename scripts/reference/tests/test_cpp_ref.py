@@ -1,6 +1,7 @@
 import io
 import json
 import re
+import shutil
 import subprocess
 import tarfile
 import textwrap
@@ -686,7 +687,8 @@ def test_class_page_renders_declaration_bases_members_and_aliases():
         nested={"geode::SurfaceMesh::Info": ("/reference/cpp/opengeode-core/SurfaceMesh-Info", info)},
     )
     markdown = cpp_ref.resolve_links(page, links)
-    assert markdown.startswith("# SurfaceMesh {#geode.SurfaceMesh}\n")
+    assert markdown.startswith('---\ntitle: "SurfaceMesh — C++ API"\n')
+    assert "\n---\n\n# SurfaceMesh {#geode.SurfaceMesh}\n" in markdown
     assert (
         "```cpp\n#include <geode/mesh/core/surface_mesh.hpp>\n\ntemplate < index_t dimension >\n"
         "class SurfaceMesh\n    : public geode::VertexSet,\n"
@@ -704,7 +706,7 @@ def test_class_page_renders_declaration_bases_members_and_aliases():
     assert "- `polygonal`: Any polygon." in markdown
     assert "[`Info`](/reference/cpp/opengeode-core/SurfaceMesh-Info)" in markdown
     # Nothing reaches the Vue template parser unescaped outside fences
-    outside = re.sub(r"```cpp\n.*?\n```", "", markdown, flags=re.S)
+    outside = re.sub(r"```cpp\n.*?\n```", "", markdown.split("\n---\n", 1)[1], flags=re.S)
     outside = re.sub(r"`[^`]*`", "", outside)
     assert "<" not in outside.replace("<code v-pre>", "").replace("</code>", "")
     assert "{{" not in outside
@@ -857,3 +859,280 @@ def test_main_annotates_each_skipped_package_by_its_pypi_name(cpp_main, monkeypa
     expected = "::warning title=C++ reference::geode-secret: not documented, see the log of the run"
     assert annotations == ([expected] if actions else [])
     assert "Secret-Repo" not in out
+
+
+# --- page titles and descriptions -------------------------------------------------------
+
+
+def test_class_page_title_names_the_language_package_and_version():
+    cls = parse(CLASS_XML)
+    page = cpp_ref.render_class_page(
+        cls,
+        package_title="OpenGeode",
+        package_link="/reference/cpp/opengeode-core",
+        aliases=[],
+        nested={},
+        package="opengeode-core",
+        version="20.8.0",
+    )
+    assert page.startswith(
+        "---\n"
+        'title: "SurfaceMesh — C++ API (opengeode-core 20.8.0)"\n'
+        'description: "C++ class geode::SurfaceMesh of opengeode-core 20.8.0: '
+        'This class represents a Surface made up with polygons."\n'
+        "---\n"
+    )
+    assert "Generated from the C++ headers of opengeode-core 20.8.0." in page
+
+
+def test_nested_class_titles_keep_their_enclosing_class():
+    assert cpp_ref.display_name("geode::BRep::BoundaryCornerRange") == "BRep::BoundaryCornerRange"
+    assert cpp_ref.display_name("geode") == "geode"
+    assert cpp_ref.page_title("BRep::Range", "opengeode-core", "1.0.0") == "BRep::Range — C++ API (opengeode-core 1.0.0)"
+
+
+def test_class_page_records_the_anchor_of_each_member():
+    cls = parse(CLASS_XML)
+    found = {}
+    cpp_ref.render_class_page(cls, package_title="T", package_link="/l", aliases=[], nested={}, found=found)
+    assert found["geode::SurfaceMesh::polygon_vertex"] == ("function", "geode.SurfaceMesh.polygon_vertex")
+    assert found["geode::SurfaceMesh::Kind"] == ("enum", "geode.SurfaceMesh.Kind")
+
+
+def test_render_package_indexes_classes_aliases_and_free_functions():
+    opengeode = Module("opengeode-core", "opengeode", "OpenGeode", "open-source")
+    package = cpp_ref.Package(opengeode, "20.8.0", [parse(CLASS_XML)], [parse(NAMESPACE_XML)])
+    pages, entries = cpp_ref.render_package(package)
+    assert entries["geode::SurfaceMesh"] == {
+        "name": "SurfaceMesh",
+        "kind": "class",
+        "package": "opengeode-core",
+        "link": "/reference/cpp/opengeode-core/SurfaceMesh",
+    }
+    assert entries["geode::SurfaceMesh3D"]["link"] == "/reference/cpp/opengeode-core/SurfaceMesh"
+    assert entries["geode::SurfaceMesh3D"]["kind"] == "typedef"
+    assert entries["geode::polygon_area"] == {
+        "name": "polygon_area",
+        "kind": "function",
+        "package": "opengeode-core",
+        "link": "/reference/cpp/opengeode-core/namespace-geode#geode.polygon_area",
+    }
+    assert entries["geode::SurfaceMesh::create"]["link"] == (
+        "/reference/cpp/opengeode-core/SurfaceMesh#geode.SurfaceMesh.create"
+    )
+    index_page = pages[0].markdown
+    assert index_page.startswith('---\ntitle: "OpenGeode — C++ API (opengeode-core 20.8.0)"\n')
+    assert "outline: [2, 3]\n---\n" in index_page
+    namespace_page = next(page for page in pages if page.link.endswith("/namespace-geode")).markdown
+    assert 'title: "Namespace geode — C++ API (opengeode-core 20.8.0)"' in namespace_page
+
+
+def test_plain_text_descriptions_drop_markdown():
+    assert render.plain_text("Uses [`A`](/a) and `b\\_c` &lt;x&gt;.\n\nMore.") == "Uses A and b_c <x>."
+    assert render.plain_text("```cpp\ncode\n```") == ""
+    assert render.plain_text("word " * 100, limit=20) == "word word word word…"
+
+
+# --- generator artifacts ----------------------------------------------------------------
+
+BREP_BASES_XML = """\
+<compounddef id="classgeode_1_1BRep" kind="class" language="C++" prot="public">
+  <compoundname>geode::BRep</compoundname>
+  <basecompoundref refid="classgeode_1_1Corners" prot="public" virt="non-virtual">geode::Corners&lt; dimension &gt;</basecompoundref>
+  <basecompoundref refid="classgeode_1_1PhysicalProperties" prot="public" virt="non-virtual">geode::PhysicalProperties</basecompoundref>
+  <basecompoundref refid="classgeode_1_1Topology" prot="public" virt="non-virtual">geode::Topology</basecompoundref>
+  <basecompoundref refid="classgeode_1_1Corners" prot="public" virt="non-virtual">geode::Corners&lt; 3 &gt;</basecompoundref>
+  <basecompoundref refid="classgeode_1_1PhysicalProperties" prot="public" virt="non-virtual">geode::PhysicalProperties</basecompoundref>
+  <basecompoundref refid="classgeode_1_1Identifier" prot="public" virt="non-virtual">geode::Identifier</basecompoundref>
+  <briefdescription></briefdescription>
+  <detaileddescription></detaileddescription>
+</compounddef>
+"""
+
+
+def test_bases_are_listed_once_with_their_bound_arguments():
+    cls = cpp_ref.parse_compound(ET.fromstring(BREP_BASES_XML))
+    assert [base.name for base in cls.bases] == [
+        "geode::PhysicalProperties",
+        "geode::Topology",
+        "geode::Corners< 3 >",
+        "geode::Identifier",
+    ]
+
+
+def test_bases_using_the_template_parameters_of_the_class_are_kept():
+    bases = [
+        cpp_ref.Base("geode::Corners< dimension >", refid="c"),
+        cpp_ref.Base("geode::Corners< dimension >", refid="c"),
+        cpp_ref.Base("geode::Lines< 2 >", refid="l"),
+    ]
+    unique = cpp_ref.unique_bases(bases, ["index_t dimension"])
+    assert [base.name for base in unique] == ["geode::Corners< dimension >", "geode::Lines< 2 >"]
+
+
+def test_extends_lines_are_removed_from_the_comments():
+    header = textwrap.dedent(
+        """\
+        /*!
+         * A BRep.
+         * @extends Corners
+         * @extends Lines
+         */
+        class BRep : public Corners3D, public Lines3D
+        {
+            // @extends is only removed from documentation blocks
+        };
+        """
+    )
+    cleaned = cpp_ref.clean_doc_comments(header)
+    assert "@extends Corners" not in cleaned
+    assert "@extends Lines" not in cleaned
+    assert " * A BRep.\n */\nclass BRep" in cleaned
+    assert "// @extends is only removed from documentation blocks" in cleaned
+
+
+def test_bitsery_constructors_are_left_out():
+    element = ET.fromstring(
+        """<memberdef kind="function" id="b" prot="public" static="no" virt="non-virtual">
+        <type></type><name>SurfaceMesh</name><qualifiedname>geode::SurfaceMesh::SurfaceMesh</qualifiedname>
+        <argsstring>(BITSERY)</argsstring><param><type>BITSERY</type></param></memberdef>"""
+    )
+    assert cpp_ref.parse_member(element) is None
+    element = member_element("(BITSERY tag, index_t id)", [("BITSERY", "tag"), ("index_t", "id")])
+    assert cpp_ref.parse_member(element) is not None
+
+
+def test_constexpr_constructors_say_constexpr_once():
+    member = cpp_ref.Member(
+        kind="function", name="TRange", qualname="geode::TRange::TRange", type="constexpr", constexpr=True,
+        explicit=True, params=[cpp_ref.Param("T", "end")],
+    )
+    assert cpp_ref.signature(member) == "explicit constexpr TRange( T end )"
+
+
+EXAMPLE_HEADER = """\
+namespace geode
+{
+    /*!
+     * This can be used to restrict which class can call methods
+     * Example:
+     *     class A
+     *     {
+     *         PASSKEY( B, KeyForB );
+     *     };
+     */
+    template < typename T >
+    class PassKey
+    {
+    };
+
+    /*!
+     * Generic factory
+     * Example of use with A the base class
+     *      using MyFactory = Factory< std::string, A >;
+     * @tparam Key the key type
+     */
+    template < typename Key, typename A >
+    class Factory
+    {
+    };
+
+    /*!
+     * Example values are given in meters.
+     * The example below is not code
+     *     because no line introduces it.
+     */
+    class Unit
+    {
+    };
+}
+"""
+
+
+def test_examples_become_code_blocks():
+    cleaned = cpp_ref.clean_doc_comments(EXAMPLE_HEADER)
+    assert (
+        "     * Example:\n     * \\code{.cpp}\n     *     class A\n     *     {\n"
+        "     *         PASSKEY( B, KeyForB );\n     *     };\n     * \\endcode\n     */"
+    ) in cleaned
+    # Up to the next Doxygen command
+    assert (
+        "     * \\code{.cpp}\n     *      using MyFactory = Factory< std::string, A >;\n"
+        "     * \\endcode\n     * @tparam Key the key type\n"
+    ) in cleaned
+    # A sentence starting with "Example" introduces no code
+    assert cleaned.count("\\code{.cpp}") == 2
+    assert cleaned.count("\\endcode") == 2
+
+
+def test_program_listings_render_as_cpp_fences():
+    element = ET.fromstring(
+        """<detaileddescription><para>Example: <programlisting filename=".cpp">
+        <codeline><highlight class="normal">for(<sp/>auto<sp/>i<sp/>:<sp/>Range{<sp/>n<sp/>}<sp/>)</highlight></codeline>
+        <codeline><highlight class="normal">{</highlight></codeline>
+        <codeline><highlight class="normal"><sp/><sp/><sp/><sp/>use(<sp/>i<sp/>);</highlight></codeline>
+        <codeline><highlight class="normal">}</highlight></codeline>
+        <codeline><highlight class="normal"></highlight></codeline>
+        </programlisting></para></detaileddescription>"""
+    )
+    assert cpp_ref.description(element) == (
+        "Example:\n\n```cpp\nfor( auto i : Range{ n } )\n{\n    use( i );\n}\n```"
+    )
+
+
+@pytest.mark.skipif(shutil.which("doxygen") is None, reason="needs Doxygen")
+def test_doxygen_renders_cleaned_examples_and_bases(tmp_path):
+    include = tmp_path / "pkg" / "include"
+    write(
+        include / "geode/basic/brep.hpp",
+        textwrap.dedent(
+            """\
+            namespace geode
+            {
+                template < int dimension >
+                class Corners
+                {
+                };
+                enum struct BITSERY
+                {
+                    constructor
+                };
+
+                /*!
+                 * A model.
+                 * Example:
+                 *     BRep brep;
+                 *     brep.run();
+                 * @extends Corners
+                 */
+                class BRep : public Corners< 3 >
+                {
+                public:
+                    BRep();
+                    BRep( BITSERY );
+                };
+            }
+            """
+        ),
+    )
+    xml_dir = cpp_ref.run_doxygen("pkg", include, [])
+    classes, _ = cpp_ref.load_xml(xml_dir)
+    brep = next(cls for cls in classes if cls.name == "BRep")
+    assert [base.name for base in brep.bases] == ["geode::Corners< 3 >"]
+    assert "```cpp\nBRep brep;\nbrep.run();\n```" in brep.detail
+    assert [member.args for member in brep.members if member.name == "BRep"] == ["()"]
+    assert brep.include == "geode/basic/brep.hpp"
+
+
+def test_split_namespace_pages_say_which_headers_they_cover(monkeypatch):
+    monkeypatch.setattr(cpp_ref, "SPLIT_BYTES", 0)
+    opengeode = Module("opengeode-core", "opengeode", "OpenGeode", "open-source")
+    namespace = parse(NAMESPACE_XML)
+    package = cpp_ref.Package(opengeode, "20.8.0", [], [namespace])
+    pages = cpp_ref.namespace_pages(package, namespace, "namespace-geode", set())
+    geometry = next(page for page in pages if page.link.endswith("namespace-geode-geometry"))
+    assert (
+        'description: "The C++ free functions, types and constants of the namespace geode declared in '
+        'the headers of geode/geometry/ in opengeode-core 20.8.0."'
+    ) in geometry.markdown
+    assert geometry.members == {"geode::polygon_area": ("function", "geode.polygon_area")}
