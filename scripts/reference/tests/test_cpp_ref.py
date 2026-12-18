@@ -811,6 +811,7 @@ def cpp_main(monkeypatch, tmp_path):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setattr(cpp_ref, "CPP_DIR", tmp_path / "cpp")
     monkeypatch.setattr(cpp_ref, "INDEX_FILE", tmp_path / "cpp-index.json")
+    monkeypatch.setattr(cpp_ref, "INHERITED_FILE", tmp_path / "cpp-inherited.json")
     monkeypatch.setattr(cpp_ref, "find_doxygen", lambda: "doxygen")
     monkeypatch.setattr(cpp_ref.versions, "load_modules", lambda: modules)
     monkeypatch.setattr(cpp_ref.versions, "fetch_versions", lambda: (entries, []))
@@ -823,9 +824,12 @@ def cpp_main(monkeypatch, tmp_path):
     return fetched
 
 
-def test_main_succeeds_when_every_package_is_documented(cpp_main):
+def test_main_succeeds_when_every_package_is_documented(cpp_main, tmp_path):
     assert cpp_ref.main([]) == 0
     assert cpp_ref.CPP_DIR.joinpath("sidebar.json").exists()
+    # The outputs go where the module says, here under tmp_path: never the real cache
+    assert cpp_ref.INDEX_FILE == tmp_path / "cpp-index.json"
+    assert json.loads((tmp_path / "cpp-inherited.json").read_text()) == {}
 
 
 def test_main_fails_when_a_package_is_skipped_but_documents_the_others(cpp_main, caplog):

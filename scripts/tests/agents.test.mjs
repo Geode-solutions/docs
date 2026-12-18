@@ -160,7 +160,8 @@ function makeSite(reference) {
       "reference/python/opengeode-core/BRep.md",
       '---\ntitle: "BRep — Python API (opengeode-core 1.0.0)"\n' +
         'description: "Python class opengeode.BRep of opengeode-core 1.0.0: A model."\n---\n\n' +
-        "# BRep {#opengeode.BRep}\n\n### nb_blocks {#opengeode.BRep.nb_blocks}\n",
+        "# BRep {#opengeode.BRep}\n\n### nb_blocks {#opengeode.BRep.nb_blocks}\n\n" +
+        "## Inherited members {#inherited-members}\n",
     );
     write(
       "reference/vease/client.md",
@@ -314,7 +315,12 @@ test("with the reference: twins, llms files and symbols that all resolve", async
       inherited_from: "opengeode.Corners3D",
     },
   });
-  assert.equal(read("symbols-inherited.json").split("\n").filter((line) => line.startsWith('"opengeode.')).length, 1);
+  assert.equal(
+    read("symbols-inherited.json")
+      .split("\n")
+      .filter((line) => line.startsWith('"opengeode.')).length,
+    1,
+  );
   assert.match(read("llms.txt"), /\[\/symbols-inherited\.json\]\(\/symbols-inherited\.json\)/);
   assert.match(read("llms.txt"), /- \[Inherited members\]\(\/symbols-inherited\.json\): 1 members/);
   assert.equal(symbols["opengeode.load_brep"].language, "python");
@@ -426,7 +432,10 @@ test("checkAgentFiles checks the inherited members", async () => {
   const inherited = JSON.parse(fs.readFileSync(file, "utf-8"));
   const member = inherited.symbols["opengeode.BRep.nb_corners"];
   inherited.symbols = {
-    "opengeode.BRep.nope": { ...member, url: `${member.url.split("#")[0]}#opengeode.Corners3D.nope` },
+    "opengeode.BRep.nope": {
+      ...member,
+      url: `${member.url.split("#")[0]}#opengeode.Corners3D.nope`,
+    },
     "opengeode.Lost.nb_corners": member,
     "opengeode.BRep.elsewhere": { ...member, url: "/reference/python/opengeode-core/BRep" },
     "opengeode.BRep.orphan": { ...member, inherited_from: "opengeode.Gone" },
@@ -438,10 +447,18 @@ test("checkAgentFiles checks the inherited members", async () => {
     "symbols-inherited.json: opengeode.BRep.elsewhere: /reference/python/opengeode-core/BRep is not on the page of opengeode.Corners3D",
     "symbols-inherited.json: opengeode.BRep.orphan: opengeode.Gone is not in symbols.json",
   ]);
+  // Class pages that list inherited members, but no member of their language
+  fs.writeFileSync(file, JSON.stringify({ ...inherited, symbols: {} }));
+  assert.deepEqual(checkAgentFiles(outDir), [
+    "symbols-inherited.json: no python member, though 1 python class pages list inherited members: " +
+      "regenerate the reference (npm run reference -- --force)",
+  ]);
   fs.rmSync(file);
   assert.deepEqual(checkAgentFiles(outDir), [
     "llms.txt: /symbols-inherited.json does not exist",
     "llms.txt: /symbols-inherited.json does not exist",
     "symbols.json: its inherited members, /symbols-inherited.json, do not exist",
+    "symbols-inherited.json: no python member, though 1 python class pages list inherited members: " +
+      "regenerate the reference (npm run reference -- --force)",
   ]);
 });

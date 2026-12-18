@@ -9,7 +9,9 @@
 //   that source has the anchor of the URL;
 // - the same of symbols-inherited.json, which symbols.json then names (its `inherited`),
 //   and each of its members is a member of a class of symbols.json, inherited from
-//   another class of symbols.json (inherited_from) on whose page its URL is.
+//   another class of symbols.json (inherited_from) on whose page its URL is;
+// - a language (cpp, python) whose class pages have an Inherited members section has
+//   entries in symbols-inherited.json.
 //
 // Exits with 1 and lists the problems when there are some.
 import fs from "node:fs";
@@ -19,6 +21,7 @@ import { pathToFileURL } from "node:url";
 import { INHERITED_SYMBOLS, scopeOf } from "../.vitepress/agents.mjs";
 
 const REQUIRED = ["llms.txt", "sitemap.xml", "robots.txt"];
+const INHERITED_ANCHOR = "inherited-members";
 const LINK_RE = /\]\((\/[^)\s]*)\)/g;
 
 // The file of the site a link path names: /a/b.md -> a/b.md, /reference/ -> reference/index.html
@@ -85,20 +88,46 @@ export function checkAgentFiles(dist) {
     if (inheritedUrl && !fs.existsSync(fileOf(dist, inheritedUrl))) {
       problems.push(`symbols.json: its inherited members, ${inheritedUrl}, do not exist`);
     }
+    const inherited = fs.existsSync(inheritedFile)
+      ? JSON.parse(fs.readFileSync(inheritedFile, "utf-8")).symbols
+      : {};
+    // A language whose class pages list inherited members has inherited entries: none
+    // means a stale or emptied .reference-cache/<language>-inherited.json
+    for (const language of ["cpp", "python"]) {
+      const listing = Object.values(symbols).filter(
+        (symbol) =>
+          symbol.language === language &&
+          !symbol.url.includes("#") &&
+          sources.get(fileOf(dist, `${symbol.url}.md`))?.includes(`{#${INHERITED_ANCHOR}}`),
+      ).length;
+      const entries = Object.values(inherited).filter(
+        (member) => member.language === language,
+      ).length;
+      if (listing && !entries) {
+        problems.push(
+          `${INHERITED_SYMBOLS}: no ${language} member, though ${listing} ${language} class pages ` +
+            `list inherited members: regenerate the reference (npm run reference -- --force)`,
+        );
+      }
+    }
     if (fs.existsSync(inheritedFile)) {
       if (inheritedUrl !== `/${INHERITED_SYMBOLS}`) {
         problems.push(`symbols.json: does not name /${INHERITED_SYMBOLS} as its inherited members`);
       }
-      const inherited = JSON.parse(fs.readFileSync(inheritedFile, "utf-8")).symbols;
       checkUrls(INHERITED_SYMBOLS, inherited);
       for (const [name, member] of Object.entries(inherited)) {
         const owner = symbols[scopeOf(name, member.language)];
         const base = symbols[member.inherited_from];
-        if (!owner) problems.push(`${INHERITED_SYMBOLS}: ${name}: its class is not in symbols.json`);
+        if (!owner)
+          problems.push(`${INHERITED_SYMBOLS}: ${name}: its class is not in symbols.json`);
         if (!base) {
-          problems.push(`${INHERITED_SYMBOLS}: ${name}: ${member.inherited_from} is not in symbols.json`);
+          problems.push(
+            `${INHERITED_SYMBOLS}: ${name}: ${member.inherited_from} is not in symbols.json`,
+          );
         } else if (base.url.split("#")[0] !== member.url.split("#")[0]) {
-          problems.push(`${INHERITED_SYMBOLS}: ${name}: ${member.url} is not on the page of ${member.inherited_from}`);
+          problems.push(
+            `${INHERITED_SYMBOLS}: ${name}: ${member.url} is not on the page of ${member.inherited_from}`,
+          );
         }
       }
     }
@@ -119,6 +148,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const [largest] = llmsFiles(dist)
     .map((list) => [list, fs.statSync(path.join(dist, list)).size])
     .sort((a, b) => b[1] - a[1]);
-  const size = largest ? `; largest llms file: ${largest[0]}, ${(largest[1] / 1024).toFixed(1)} KiB` : "";
+  const size = largest
+    ? `; largest llms file: ${largest[0]}, ${(largest[1] / 1024).toFixed(1)} KiB`
+    : "";
   console.log(`agent files of ${dist}: every link and symbol URL resolves${size}`);
 }
