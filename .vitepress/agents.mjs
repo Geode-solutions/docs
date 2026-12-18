@@ -4,7 +4,10 @@
 // - /<page>.md: the Markdown source of every page, next to its HTML (/<page>.html);
 // - /llms.txt: the sections of the site and their pages, the documented package versions,
 //   in the llms.txt format (https://llmstxt.org);
-// - /llms/<package>.txt: every page of a documented package, with its description;
+// - /llms/<package>.txt: the index of a documented package: how to install it, the guides
+//   that use it, and its lists of pages by language;
+// - /llms/<package>/<language>.txt: every page of a package in a language (cpp, python,
+//   http), with its description;
 // - /symbols.json: qualified C++ and Python name -> language, kind, package and page URL.
 //
 // The site build needs the generated reference (`npm run reference`): hand-written pages link
@@ -124,6 +127,35 @@ export function pageOfLink(link) {
   return relative === "" || relative.endsWith("/") ? `${relative}index.md` : `${relative}.md`;
 }
 
+// The lists of the pages of a package, llms/<package>/<language>.txt, and their titles
+const LANGUAGES = [
+  ["cpp", "C++ API"],
+  ["python", "Python API"],
+  ["http", "HTTP routes"],
+];
+
+// The language a reference page documents: reference/cpp/... -> cpp, reference/python/... and
+// the Vease client reference/vease/client[/...] -> python, reference/vease/routes/... -> http;
+// null for a hand-written page
+export function languageOf(page) {
+  if (page.startsWith("reference/cpp/")) return "cpp";
+  if (page.startsWith("reference/python/")) return "python";
+  if (/^reference\/vease\/client(\.md|\/)/.test(page)) return "python";
+  if (page.startsWith("reference/vease/routes/")) return "http";
+  return null;
+}
+
+// The packages the reference links of a Markdown page name: /reference/cpp/<package>...,
+// /reference/python/<package>..., and vease for /reference/vease/...
+export function referencedPackages(markdown) {
+  const names = new Set();
+  for (const [, , name] of markdown.matchAll(/\]\(\/reference\/(cpp|python)\/([^/)#.]+)/g)) {
+    if (name !== "index") names.add(name);
+  }
+  if (/\]\(\/reference\/vease\/./.test(markdown)) names.add("vease");
+  return [...names].sort();
+}
+
 // --- writers --------------------------------------------------------------------------
 
 const markdownUrl = (page) => `/${page}`;
@@ -239,61 +271,87 @@ export async function writeAgentFiles(siteConfig) {
 
   const symbolCount = writeSymbols(root, outDir, pageSet, versions);
 
-  // Pages of each package, and how to install it
+  // Pages of each package by language, and how to install it
   const packages = new Map();
   for (const page of pages) {
     const name = packageOf(page);
     if (!name) continue;
-    if (!packages.has(name)) packages.set(name, { cpp: [], python: [], vease: [], install: null });
+    if (!packages.has(name)) {
+      packages.set(name, { lists: Object.fromEntries(LANGUAGES.map(([key]) => [key, []])), install: null });
+    }
     const found = packages.get(name);
-    const kind = page.split("/")[1];
-    found[kind].push(page);
+    const language = languageOf(page);
+    if (language) found.lists[language].push(page);
     found.install ||= pythonInstall(info.get(page).body);
   }
-  // The Vease overview (hand-written) comes first in the pages of the generated Vease reference
-  if (packages.has("vease") && pageSet.has("reference/vease/index.md")) {
-    packages.get("vease").vease.unshift("reference/vease/index.md");
-  }
   const packageTitle = (name) => {
+    if (name === "vease") return "Vease";
     const landing = [`reference/cpp/${name}.md`, `reference/python/${name}.md`].find((page) =>
       pageSet.has(page),
     );
     return landing ? shortTitle(info.get(landing).title) : name;
   };
+  // The guides that link to the reference of each package
+  const guidesOf = new Map();
+  for (const page of pages.filter((page) => page === "guides.md" || page.startsWith("guides/"))) {
+    for (const name of referencedPackages(info.get(page).body)) {
+      if (!guidesOf.has(name)) guidesOf.set(name, []);
+      guidesOf.get(name).push(page);
+    }
+  }
 
   const llmsDir = path.join(outDir, "llms");
   if (packages.size) fs.mkdirSync(llmsDir, { recursive: true });
+  const symbolsNote = symbolCount ? " Symbols of every package: [/symbols.json](/symbols.json)." : "";
   for (const [name, found] of packages) {
     const version = versions[name] || found.install?.version || "";
     const release = version ? `${name} ${version}` : name;
-    const lines = [`# ${name === "vease" ? "Vease" : packageTitle(name)} (${release})`, ""];
+    const title = packageTitle(name);
     const summary = [];
     if (found.install) {
       summary.push(
         `Python: \`pip install ${found.install.pip}==${found.install.version}\`, then \`import ${found.install.importName}\`.`,
       );
     }
-    if (found.cpp.length) summary.push(`C++: the public headers of ${release}.`);
-    lines.push(`> The reference pages of ${release}. ${summary.join(" ")}`.trim(), "");
-    lines.push(
-      "Each link is the Markdown source of a page: drop `.md` for its HTML." +
-        (symbolCount ? " Symbols of every package: [/symbols.json](/symbols.json)." : ""),
-      "",
-    );
-    const groups = [
-      ["C++ API", found.cpp],
-      ["Python API", found.python],
-      ["Vease", found.vease],
-    ];
-    for (const [title, list] of groups) {
+    if (found.lists.cpp.length) summary.push(`C++: the public headers of ${release}.`);
+    const quote = `> The reference pages of ${release}. ${summary.join(" ")}`.trim();
+
+    // One list of pages per language, llms/<package>/<language>.txt
+    const index = [];
+    for (const [language, languageTitle] of LANGUAGES) {
+      const list = found.lists[language];
       if (!list.length) continue;
-      lines.push(`## ${title}`, "");
+      const lines = [`# ${title} ${languageTitle} (${release})`, "", quote, ""];
+      lines.push("Each link is the Markdown source of a page: drop `.md` for its HTML." + symbolsNote, "");
       for (const page of list) {
-        lines.push(
-          entry(info.get(page), page, packageEntryDescription(info.get(page).description)),
-        );
+        lines.push(entry(info.get(page), page, packageEntryDescription(info.get(page).description)));
       }
       lines.push("");
+      fs.mkdirSync(path.join(llmsDir, name), { recursive: true });
+      fs.writeFileSync(path.join(llmsDir, name, `${language}.txt`), lines.join("\n"));
+      const start = list[0];
+      index.push(
+        `- [${languageTitle}](/llms/${name}/${language}.txt): ${list.length} page${list.length > 1 ? "s" : ""}, ` +
+          `from [${shortTitle(info.get(start).title)}](${markdownUrl(start)})`,
+      );
+    }
+
+    // The index of the package, llms/<package>.txt
+    const lines = [`# ${title} (${release})`, "", quote, ""];
+    lines.push(
+      "Each language has the list of its pages, each linked to its Markdown source: drop `.md` " +
+        "for its HTML." +
+        symbolsNote,
+      "",
+    );
+    // The Vease overview is hand-written: no language list holds it
+    if (name === "vease" && pageSet.has("reference/vease/index.md")) {
+      lines.push("## Overview", "", entry(info.get("reference/vease/index.md"), "reference/vease/index.md"), "");
+    }
+    lines.push("## Reference", "", ...index, "");
+    const guides = guidesOf.get(name) || [];
+    if (guides.length) {
+      lines.push("## Guides", "", ...guides.map((page) => entry(info.get(page), page)), "");
     }
     fs.writeFileSync(path.join(llmsDir, `${name}.txt`), lines.join("\n"));
   }
@@ -318,7 +376,10 @@ export async function writeAgentFiles(siteConfig) {
         ? "To find a class or function by name, use [/symbols.json](/symbols.json) " +
           "(qualified C++ or Python name → page URL with anchor)."
         : "",
-      packages.size ? "Each package lists all its pages in `/llms/<package>.txt`." : "",
+      packages.size
+        ? "Each package has an index, `/llms/<package>.txt`, which links to the list of its pages " +
+          "in each language, `/llms/<package>/<language>.txt` (cpp, python, http)."
+        : "",
     ]
       .filter(Boolean)
       .join(" "),
@@ -326,7 +387,7 @@ export async function writeAgentFiles(siteConfig) {
   ];
   const versionEntries = Object.entries(versions).filter(([name]) => packages.has(name));
   if (versionEntries.length) {
-    lines.push("Documented package versions, each linked to the list of its pages:", "");
+    lines.push("Documented package versions, each linked to the index of its pages:", "");
     for (const [name, version] of versionEntries) {
       lines.push(`- [${name} ${version}](/llms/${name}.txt)`);
     }
@@ -352,7 +413,7 @@ export async function writeAgentFiles(siteConfig) {
       let line = entry(pageInfo, page);
       if (name && name !== "vease" && /^reference\/(cpp|python)\/[^/]+\.md$/.test(page)) {
         const version = versions[name] ? ` ${versions[name]}` : "";
-        line = `- [${shortTitle(pageInfo.title)}](${markdownUrl(page)}): ${name}${version}${groupNote}, all pages in [/llms/${name}.txt](/llms/${name}.txt)`;
+        line = `- [${shortTitle(pageInfo.title)}](${markdownUrl(page)}): ${name}${version}${groupNote}, index of its pages in [/llms/${name}.txt](/llms/${name}.txt)`;
       }
       items.push(line);
     }

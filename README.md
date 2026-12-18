@@ -39,8 +39,10 @@ npm run docs:dev
 `npm run docs:build` builds the site into `.vitepress/dist` and indexes it for search. It
 needs the generated reference: hand-written pages link to generated ones, and VitePress
 fails on dead links. For AI agents and other programs, it also writes `sitemap.xml`, the
-Markdown source of each page next to its HTML (`<page>.md`), `llms.txt`,
-`llms/<package>.txt` and `symbols.json` (see [`.vitepress/agents.mjs`](.vitepress/agents.mjs),
+Markdown source of each page next to its HTML (`<page>.md`), `llms.txt`, an index per
+package `llms/<package>.txt`, the pages of each package by language
+`llms/<package>/<cpp|python|http>.txt`, and `symbols.json` (see
+[`.vitepress/agents.mjs`](.vitepress/agents.mjs),
 which still runs without the generated reference and then lists the hand-written pages
 only). `node scripts/check-agent-files.mjs` checks their links in the built site,
 `node scripts/check-anchors.mjs` checks that the `#anchor` of every link of every built

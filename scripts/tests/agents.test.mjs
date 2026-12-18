@@ -6,9 +6,11 @@ import path from "node:path";
 import { test } from "node:test";
 
 import {
+  languageOf,
   packageEntryDescription,
   packageOf,
   pageOfLink,
+  referencedPackages,
   scopeOf,
   shortTitle,
   writeAgentFiles,
@@ -43,6 +45,25 @@ test("packageOf gives the package a reference page documents", () => {
   ]) {
     assert.equal(packageOf(page), null, page);
   }
+});
+
+test("languageOf gives the language of the list of a reference page", () => {
+  assert.equal(languageOf("reference/cpp/opengeode-core/SurfaceMesh.md"), "cpp");
+  assert.equal(languageOf("reference/python/opengeode-core.md"), "python");
+  assert.equal(languageOf("reference/vease/client.md"), "python");
+  assert.equal(languageOf("reference/vease/client/DataResource.md"), "python");
+  assert.equal(languageOf("reference/vease/routes/data.md"), "http");
+  assert.equal(languageOf("reference/vease/index.md"), null);
+  assert.equal(languageOf("guides/models.md"), null);
+});
+
+test("referencedPackages gives the packages whose reference a page links to", () => {
+  const markdown =
+    "[a](/reference/python/opengeode-core/BRep) [b](/reference/cpp/opengeode-io) " +
+    "[c](/reference/python/opengeode-core/basic#opengeode.load) [d](/reference/cpp/) " +
+    "[e](/reference/vease/client) [f](/reference/formats)";
+  assert.deepEqual(referencedPackages(markdown), ["opengeode-core", "opengeode-io", "vease"]);
+  assert.deepEqual(referencedPackages("No link."), []);
 });
 
 test("scopeOf gives the enclosing scope of a qualified name", () => {
@@ -85,7 +106,7 @@ function makeSite(reference) {
     fs.writeFileSync(path.join(root, file), text);
   };
   write("index.md", "---\nlayout: home\n---\n");
-  write("guides/models.md", "# Models\n\nA BRep is a model.\n");
+  write("guides/models.md", "# Models\n\nA [BRep](/reference/python/opengeode-core/BRep) is a model.\n");
   write("reference/index.md", "# Reference\n\nThe reference.\n");
   write("reference/vease/index.md", '---\ndescription: "Drive Vease."\n---\n\n# Vease\n');
   const pages = ["index.md", "guides/models.md", "reference/index.md", "reference/vease/index.md"];
@@ -191,7 +212,7 @@ test("with the reference: twins, llms files and symbols that all resolve", async
   const { siteConfig, outDir, read } = makeSite(true);
   await writeAgentFiles(siteConfig);
   assert.deepEqual(checkAgentFiles(outDir), []);
-  assert.equal(read("guides/models.md"), "# Models\n\nA BRep is a model.\n");
+  assert.equal(read("guides/models.md"), "# Models\n\nA [BRep](/reference/python/opengeode-core/BRep) is a model.\n");
   const symbols = JSON.parse(read("symbols.json")).symbols;
   // Class members are on their class page, not in symbols.json
   assert.deepEqual(Object.keys(symbols), [
@@ -204,20 +225,32 @@ test("with the reference: twins, llms files and symbols that all resolve", async
   const llms = read("llms.txt");
   assert.match(llms, /\[\/symbols\.json\]\(\/symbols\.json\)/);
   assert.match(llms, /- \[Vease Python client\]\(\/reference\/vease\/client\.md\)/);
-  const vease = read("llms/vease.txt");
-  // The overview comes first
-  assert.ok(
-    vease.indexOf("/reference/vease/index.md") < vease.indexOf("/reference/vease/client.md"),
-  );
-  assert.match(read("llms/opengeode-core.txt"), /pip install opengeode-core==1\.0\.0/);
+  // The index of a package: install line, lists of pages by language, guides
+  const core = read("llms/opengeode-core.txt");
+  assert.match(core, /pip install opengeode-core==1\.0\.0/);
+  assert.match(core, /- \[C\+\+ API\]\(\/llms\/opengeode-core\/cpp\.txt\): 1 page, from \[SurfaceMesh\]/);
   assert.match(
-    read("llms/opengeode-core.txt"),
+    core,
+    /- \[Python API\]\(\/llms\/opengeode-core\/python\.txt\): 2 pages, from \[OpenGeode\]\(\/reference\/python\/opengeode-core\.md\)/,
+  );
+  assert.match(core, /## Guides\n\n- \[Models\]\(\/guides\/models\.md\)/);
+  assert.doesNotMatch(core, /SurfaceMesh\.md\): geode::SurfaceMesh/);
+  // The lists of pages, by language
+  assert.match(
+    read("llms/opengeode-core/python.txt"),
     /- \[BRep\]\(\/reference\/python\/opengeode-core\/BRep\.md\): opengeode\.BRep: A model\./,
   );
   assert.match(
-    read("llms/opengeode-core.txt"),
+    read("llms/opengeode-core/cpp.txt"),
     /- \[SurfaceMesh\]\(\/reference\/cpp\/opengeode-core\/SurfaceMesh\.md\): geode::SurfaceMesh: A surface\./,
   );
+  assert.ok(!fs.existsSync(path.join(outDir, "llms/opengeode-core/http.txt")));
+  // Vease: the hand-written overview in its index, the client in its Python list
+  const vease = read("llms/vease.txt");
+  assert.match(vease, /## Overview\n\n- \[Vease\]\(\/reference\/vease\/index\.md\): Drive Vease\./);
+  assert.match(vease, /- \[Python API\]\(\/llms\/vease\/python\.txt\): 1 page/);
+  assert.match(read("llms/vease/python.txt"), /- \[Vease Python client\]\(\/reference\/vease\/client\.md\)/);
+  assert.match(read("llms.txt"), /- \[opengeode-core 1\.0\.0\]\(\/llms\/opengeode-core\.txt\)/);
 });
 
 test("without the reference: hand-written pages only, no symbols.json", async () => {
@@ -234,6 +267,7 @@ test("checkAgentFiles reports dead links, missing pages and missing anchors", as
   const { siteConfig, outDir } = makeSite(true);
   await writeAgentFiles(siteConfig);
   fs.appendFileSync(path.join(outDir, "llms.txt"), "\n- [Gone](/reference/gone.md)\n");
+  fs.appendFileSync(path.join(outDir, "llms/opengeode-core/python.txt"), "\n- [Gone](/reference/python/gone.md)\n");
   fs.writeFileSync(
     path.join(outDir, "symbols.json"),
     JSON.stringify({
@@ -249,6 +283,7 @@ test("checkAgentFiles reports dead links, missing pages and missing anchors", as
   assert.deepEqual(checkAgentFiles(outDir), [
     "robots.txt: missing",
     "llms.txt: /reference/gone.md does not exist",
+    "llms/opengeode-core/python.txt: /reference/python/gone.md does not exist",
     "symbols.json: geode::Gone: /reference/cpp/gone.md does not exist",
     "symbols.json: geode::SurfaceMesh::nope: no anchor #geode.SurfaceMesh.nope in /reference/cpp/opengeode-core/SurfaceMesh.md",
   ]);

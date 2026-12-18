@@ -54,7 +54,8 @@ export default defineConfig({
   // sitemap.xml, which public/robots.txt points to
   sitemap: { hostname },
   // For AI agents and other programs: the Markdown source of each page, llms.txt,
-  // llms/<package>.txt and symbols.json (see agents.mjs). vitepress-plugin-pagefind runs
+  // llms/<package>.txt, llms/<package>/<language>.txt and symbols.json (see agents.mjs).
+  // vitepress-plugin-pagefind runs
   // this hook, then indexes the built site.
   buildEnd: (siteConfig) => writeAgentFiles(siteConfig),
   // Each page points to its Markdown source
