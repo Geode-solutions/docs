@@ -5,10 +5,11 @@
 
 1. Resolve the versions from the Versions files and write
    .reference-cache/versions.lock.json.
-2. When the lock is unchanged, the previous run completed with this lock and its
-   outputs are still there, the C++ pages of every package included, stop: the pages are
-   up to date. Otherwise, or with --force, run the generators in order: python_ref,
-   vease_routes, cpp_ref, crosslink.
+2. When the lock is unchanged, the previous run completed with this lock and these
+   generators (their code, Doxyfile.in and modules.yml), and its outputs are still
+   there, the C++ pages of every package included, stop: the pages are up to date.
+   Otherwise, or with --force, run the generators in order: python_ref, vease_routes,
+   cpp_ref, crosslink.
 
 A generator that fails stops the run. cpp_ref fails when any C++ package cannot be
 fetched or documented (no access to a commercial release: no `gh auth login`), unless
@@ -20,8 +21,11 @@ individual generators still run alone (npm run reference:python...).
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import logging
 import sys
+from pathlib import Path
 
 import cpp_ref
 import crosslink
@@ -31,8 +35,10 @@ import versions
 from versions import CACHE_DIR
 
 LOCK_FILE = versions.LOCK_FILE
-# Written after a complete run: the lock it was made with
+# Written after a complete run: the lock it was made with, and a hash of the generators
 STAMP_FILE = CACHE_DIR / "reference.stamp.json"
+GENERATORS_DIR = Path(__file__).resolve().parent
+GENERATOR_FILES = ("*.py", "Doxyfile.in", "modules.yml")
 # One output of each generator; all must exist to skip
 OUTPUTS = (
     python_ref.PYTHON_DIR / "sidebar.json",
@@ -47,9 +53,25 @@ GENERATORS = (("python", python_ref), ("vease", vease_routes), ("cpp", cpp_ref),
 log = logging.getLogger("reference.build")
 
 
+def generators_hash() -> str:
+    """A hash of the code and the configuration of the generators."""
+    digest = hashlib.sha256()
+    paths = sorted({path for pattern in GENERATOR_FILES for path in GENERATORS_DIR.glob(pattern)})
+    for path in paths:
+        content = path.read_bytes()
+        digest.update(f"{path.name}\0{len(content)}\0".encode() + content)
+    return digest.hexdigest()
+
+
+def stamp() -> str:
+    """The stamp of a complete run with the current lock and generators."""
+    return json.dumps({"lock": json.loads(LOCK_FILE.read_text()), "generators": generators_hash()}, indent=2) + "\n"
+
+
 def up_to_date(lock_changed: bool, cpp_packages: list[str]) -> bool:
-    """Whether the outputs were generated, completely, with the current lock."""
-    if lock_changed or not STAMP_FILE.exists() or STAMP_FILE.read_text() != LOCK_FILE.read_text():
+    """Whether the outputs were generated, completely, with the current lock and
+    generators."""
+    if lock_changed or not STAMP_FILE.exists() or STAMP_FILE.read_text() != stamp():
         return False
     outputs = [*OUTPUTS, *(cpp_ref.CPP_DIR / name for name in cpp_packages)]
     return all(path.exists() for path in outputs)
@@ -94,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error("reference:%s failed with exit code %d", name, code)
         return code
     if complete:
-        STAMP_FILE.write_text(LOCK_FILE.read_text())
+        STAMP_FILE.write_text(stamp())
     return 0
 
 

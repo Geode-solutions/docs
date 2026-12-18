@@ -410,3 +410,30 @@ def test_sidebar_is_one_group_with_one_item_per_page():
         }
     ]
     json.dumps(vease_routes.sidebar(groups))
+
+
+def test_flatten_boolean_schemas_accept_any_value_or_none():
+    schema = {
+        "type": "object",
+        "properties": {
+            "anything": True,
+            "nothing": False,
+            "either": {"oneOf": [True, {"type": "string"}]},
+            "list": {"type": "array", "items": True},
+            "all": {"allOf": [True, {"properties": {"id": {"type": "string"}}}]},
+        },
+        "required": ["anything"],
+    }
+    assert vease_routes.flatten(schema) == [
+        Row("anything", "any", True, []),
+        Row("nothing", "never", False, []),
+        Row("either", "any | string", False, []),
+        Row("list", "array", False, []),
+        Row("all", "object", False, []),
+        Row("all.id", "string", False, []),
+    ]
+
+
+@pytest.mark.parametrize("schema, expected", [(True, "any"), (False, "never")])
+def test_type_label_of_a_boolean_schema(schema, expected):
+    assert vease_routes.type_label(schema) == expected

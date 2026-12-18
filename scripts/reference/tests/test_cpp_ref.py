@@ -773,6 +773,23 @@ def test_detail_bases_are_left_out():
     ]
 
 
+def test_document_all_keeps_commercial_macros_out_of_the_open_source_doxyfiles(monkeypatch, tmp_path):
+    macros_of = {"open": ["OPEN_MACRO"], "secret": ["SECRET_MACRO"]}
+    used = {}
+
+    def run_doxygen(name, include_dir, macros):
+        used[name] = macros
+        return tmp_path / name
+
+    monkeypatch.setattr(cpp_ref, "function_macros", lambda include_dir: macros_of[include_dir.name])
+    monkeypatch.setattr(cpp_ref, "run_doxygen", run_doxygen)
+    monkeypatch.setattr(cpp_ref, "load_xml", lambda xml_dir: ([], []))
+    modules = [module("open"), Module("secret", "secret", "Secret", "commercial")]
+    includes = {"open": tmp_path / "open", "secret": tmp_path / "secret"}
+    cpp_ref.document_all(modules, {"open": "1.0.0", "secret": "1.0.0"}, includes)
+    assert used == {"open": ["OPEN_MACRO"], "secret": ["OPEN_MACRO", "SECRET_MACRO"]}
+
+
 @pytest.fixture
 def cpp_main(monkeypatch, tmp_path):
     """cpp_ref.main on two packages, one open-source and one commercial, with fake

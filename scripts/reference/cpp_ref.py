@@ -157,13 +157,14 @@ def package_dir(module: Module) -> Path:
     return (CPP_CACHE if module.section == OPEN_SOURCE else COMMERCIAL_DIR) / module.name
 
 
-def fetch_headers(name: str, repo: str, version: str, package_dir: Path) -> Path | None:
-    """The include directory of the public headers of a package, in package_dir,
-    downloaded unless it holds this version; None when the release has no Ubuntu archive.
+def fetch_headers(name: str, repo: str, version: str, directory: Path) -> Path | None:
+    """The include directory of the public headers of a package, in directory (its
+    package_dir), downloaded unless it holds this version; None when the release has no
+    Ubuntu archive.
 
     The repository and archive names are logged, never written to a file."""
-    include_dir = package_dir / "include"
-    stamp = package_dir / "version"
+    include_dir = directory / "include"
+    stamp = directory / "version"
     if stamp.exists() and stamp.read_text().strip() == version and (include_dir / "geode").is_dir():
         log.info("%s %s: headers cached", name, version)
         return include_dir
@@ -171,10 +172,10 @@ def fetch_headers(name: str, repo: str, version: str, package_dir: Path) -> Path
     if asset is None:
         log.warning("%s: no Ubuntu archive in the release v%s of %s, skipped", name, version, repo)
         return None
-    if package_dir.exists():
-        shutil.rmtree(package_dir)
-    package_dir.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=package_dir.parent, prefix="download-") as download:
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory.parent, prefix="download-") as download:
         start = time.monotonic()
         tarball = download_asset(repo, version, asset, Path(download))
         count = extract_headers(tarball, include_dir)
@@ -1257,12 +1258,19 @@ def fetch_all(modules: list[Module], resolved: dict[str, str], entries: list[dic
 def document_all(modules: list[Module], resolved: dict[str, str], includes: dict[str, Path]) -> list[Package]:
     """Run Doxygen on the fetched packages and parse its XML; a package whose Doxygen run
     or XML fails is skipped with a warning."""
-    # The helper macros of OpenGeode are defined in its headers, and used by all modules
-    macros = sorted({macro for include_dir in includes.values() for macro in function_macros(include_dir)})
+    # The helper macros of OpenGeode are defined in its headers, and used by all modules.
+    # The Doxyfile of an open-source package is cached with its headers: it gets the
+    # macros of the open-source packages only, so that no name of a commercial header
+    # reaches the cache; a commercial package gets the macros of all packages.
+    macros_of = {name: function_macros(include_dir) for name, include_dir in includes.items()}
+    open_source = {module.name for module in modules if module.section == OPEN_SOURCE}
+    open_macros = sorted({macro for name, found in macros_of.items() if name in open_source for macro in found})
+    all_macros = sorted({macro for found in macros_of.values() for macro in found})
     packages = []
     for module in modules:
         if module.name not in includes:
             continue
+        macros = open_macros if module.name in open_source else all_macros
         doxygen_start = time.monotonic()
         try:
             xml_dir = run_doxygen(module.name, includes[module.name], macros)

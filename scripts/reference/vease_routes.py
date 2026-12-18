@@ -162,14 +162,28 @@ def _pointer(root: dict, pointer: str) -> object | None:
     return node
 
 
+# A boolean schema as an object: `true` accepts any value, `false` none
+NEVER = {"not": {}}
+
+
+def _object_schema(schema: dict | bool) -> dict:
+    if schema is True:
+        return {}
+    if schema is False:
+        return NEVER
+    return schema
+
+
 def _resolve(
-    schema: dict, roots: tuple[dict, ...], seen: frozenset[str]
+    schema: dict | bool, roots: tuple[dict, ...], seen: frozenset[str]
 ) -> tuple[dict, str, frozenset[str], bool]:
     """(schema with its $ref resolved, the name of the ref, the refs seen, cycle?).
 
     A local ref (`#/$defs/X`) is looked up in each root in turn: the schema of the route,
-    then the whole document. An unresolved ref stays as is.
+    then the whole document. An unresolved ref stays as is. A boolean schema becomes an
+    object (see _object_schema).
     """
+    schema = _object_schema(schema)
     ref = schema.get("$ref")
     if not isinstance(ref, str):
         return schema, "", seen, False
@@ -231,11 +245,15 @@ def _is_object(schema: dict) -> bool:
     return kind == "object" or (kind is None and ("properties" in schema or "additionalProperties" in schema))
 
 
-def type_label(schema: dict, *roots: dict, seen: frozenset[str] = frozenset()) -> str:
-    """The type of a schema: `string`, `array<number>`, an object's title, `A | B`..."""
+def type_label(schema: dict | bool, *roots: dict, seen: frozenset[str] = frozenset()) -> str:
+    """The type of a schema: `string`, `array<number>`, an object's title, `A | B`...,
+    `any` for a schema that accepts any value (`true`), `never` for one that accepts
+    none (`false`)."""
     resolved, ref_name, seen, cycle = _resolve(schema, roots, seen)
     if cycle:
         return resolved.get("title") or ref_name or "any"
+    if resolved.get("not") in ({}, True):
+        return "never"
     resolved = _merge_all_of(resolved, roots, seen)
     alternatives = resolved.get("oneOf") or resolved.get("anyOf")
     if alternatives:
@@ -360,7 +378,7 @@ def _rows(
 
 def _property_rows(
     name: str,
-    prop: dict,
+    prop: dict | bool,
     required: bool,
     roots: tuple[dict, ...],
     seen: frozenset[str],
@@ -368,6 +386,7 @@ def _property_rows(
     first_values: list[str] | None = None,
 ) -> list[Row]:
     """The row of a property, then the rows of what it holds."""
+    prop = _object_schema(prop)
     resolved, _, inner_seen, cycle = _resolve(prop, roots, seen)
     resolved = _merge_all_of(resolved, roots, inner_seen)
     children = [] if cycle else _rows(resolved, name, roots, inner_seen, variants)

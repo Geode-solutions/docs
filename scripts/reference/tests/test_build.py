@@ -13,6 +13,10 @@ def site(monkeypatch, tmp_path):
     calls = []
     codes = {}
     argvs = []
+    generators_dir = tmp_path / "generators"
+    generators_dir.mkdir()
+    for name in ("cpp_ref.py", "Doxyfile.in", "modules.yml"):
+        (generators_dir / name).write_text(name)
     lock = tmp_path / "versions.lock.json"
     outputs = tuple(tmp_path / f"output-{index}" for index in range(3))
 
@@ -35,6 +39,7 @@ def site(monkeypatch, tmp_path):
     monkeypatch.setattr(build, "LOCK_FILE", lock)
     monkeypatch.setattr(build, "STAMP_FILE", tmp_path / "reference.stamp.json")
     monkeypatch.setattr(build, "OUTPUTS", outputs)
+    monkeypatch.setattr(build, "GENERATORS_DIR", generators_dir)
     monkeypatch.setattr(
         build, "GENERATORS", tuple((name, Generator(name)) for name in ("python", "vease", "cpp", "crosslink"))
     )
@@ -50,6 +55,7 @@ def site(monkeypatch, tmp_path):
         resolved=resolved,
         outputs=outputs,
         cpp=tmp_path / "cpp",
+        generators=generators_dir,
     )
 
 
@@ -111,6 +117,26 @@ def test_a_missing_cpp_package_regenerates(site):
     (site.cpp / "opengeode-core").rmdir()
     build.main([])
     assert site.calls == ["python", "vease", "cpp", "crosslink"]
+
+
+@pytest.mark.parametrize("name", ["cpp_ref.py", "Doxyfile.in", "modules.yml", "new_generator.py"])
+def test_a_changed_generator_regenerates(site, name):
+    build.main([])
+    site.calls.clear()
+    (site.generators / name).write_text("changed")
+    build.main([])
+    assert site.calls == ["python", "vease", "cpp", "crosslink"]
+    site.calls.clear()
+    build.main([])
+    assert site.calls == []
+
+
+def test_other_files_do_not_regenerate(site):
+    build.main([])
+    site.calls.clear()
+    (site.generators / "notes.txt").write_text("unrelated")
+    build.main([])
+    assert site.calls == []
 
 
 @pytest.mark.parametrize("argv, cpp_argv", [([], []), (["--allow-cpp-failure"], ["--allow-cpp-failure"])])
