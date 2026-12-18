@@ -21,6 +21,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # Part of the cache key below: the Doxygen XML of the cached packages depends on it
+      DOXYGEN_VERSION: 1.15.0
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,8 +37,19 @@ jobs:
           python-version: "3.14"
       # Its own cache keeps the downloaded wheels of the Python reference
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # The official release, pinned: Ubuntu's Doxygen (1.9.8) expands the library macros of the
+      # headers differently, and loses classes such as geode::OpenGeodeBasicLibrary
       - name: Install Doxygen
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends doxygen
+        env:
+          DOXYGEN_SHA256: 0ec2e5b2c3cd82b7106d19cb42d8466450730b8cb7a9e85af712be38bf4523a1
+        run: |
+          archive="doxygen-$DOXYGEN_VERSION.linux.bin.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN_VERSION//./_}/$archive"
+          echo "$DOXYGEN_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/doxygen-$DOXYGEN_VERSION/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/doxygen-$DOXYGEN_VERSION/bin/doxygen" --version
       # The unit tests of the generators, one of which runs Doxygen
       - name: Test the reference generators
         run: uv run --project scripts/reference pytest -q scripts/reference/tests
@@ -61,11 +75,11 @@ jobs:
           path: |
             .reference-cache
             !.reference-cache/py
-          key: reference-${{ runner.os }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-${{ hashFiles('.reference-cache/versions.lock.json') }}
+          key: reference-${{ runner.os }}-doxygen-${{ env.DOXYGEN_VERSION }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-${{ hashFiles('.reference-cache/versions.lock.json') }}
           # New versions, same generators: reuse the headers of the packages whose
           # version did not change
           restore-keys: |
-            reference-${{ runner.os }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-
+            reference-${{ runner.os }}-doxygen-${{ env.DOXYGEN_VERSION }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-
       - run: npm ci
       - name: Test the agent files scripts
         run: npm test

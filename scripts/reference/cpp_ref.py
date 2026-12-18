@@ -465,7 +465,7 @@ def find_doxygen() -> str:
     """The doxygen executable on PATH; exit with a one-line error when there is none."""
     found = shutil.which("doxygen")
     if found is None:
-        raise SystemExit("error: doxygen not found on PATH: install Doxygen (apt-get install doxygen)")
+        raise SystemExit("error: doxygen not found on PATH: install Doxygen 1.15 or later")
     return found
 
 
