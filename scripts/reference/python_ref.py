@@ -394,7 +394,9 @@ def render_package(
         overview.append(body_doc)
 
     groups = sorted({s.group for s in symbols if s.group and not s.section})
-    slugs = class_slugs(symbols, set())
+    # The submodule names are reserved whether the page is split or not, so that a class
+    # page keeps its URL when the package page crosses SPLIT_BYTES
+    slugs = class_slugs(symbols, set(groups))
     class_links = {qualname: f"{link}/{slug}" for qualname, slug in slugs.items()}
     # The page each class is listed on, with its title
     module_of: dict[str, tuple[str, str]] = {}
@@ -417,9 +419,6 @@ def render_package(
         if any(s.section for s in symbols):
             raise NotImplementedError(f"{module.name}: splitting a page with extra modules")
         log.info("%s: %d kB, split into one page per submodule", module.name, len(markdown) // 1000)
-        # The submodule pages are next to the class pages
-        slugs = class_slugs(symbols, set(groups))
-        class_links = {qualname: f"{link}/{slug}" for qualname, slug in slugs.items()}
         pages, contents = [], []
         for group in groups:
             in_group = [s for s in own if s.group == group]

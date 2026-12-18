@@ -219,6 +219,17 @@ def test_a_large_package_page_is_split_by_submodule_and_the_class_pages_stay(pac
     ]
 
 
+def test_a_class_named_as_a_submodule_keeps_its_url_whether_the_page_is_split_or_not(package, tmp_path, monkeypatch):
+    griffe_module, symbols = package
+    symbols = [python_ref.Symbol(s.qualname, s.name, s.obj, group="mesh" if s.group else "") for s in symbols]
+    links = []
+    for split_bytes in (python_ref.SPLIT_BYTES, 100):
+        monkeypatch.setattr(python_ref, "SPLIT_BYTES", split_bytes)
+        pages = python_ref.render_package(PKG, "1.0.0", griffe_module, symbols, tmp_path / "pkg.md", "/reference/python/pkg")
+        links.append([page.link for page in pages if page.kind == "class"])
+    assert links[0] == links[1] == ["/reference/python/pkg/Mesh-2", "/reference/python/pkg/SurfaceMesh"]
+
+
 def test_class_slugs_are_unique_without_case_and_keep_the_exported_names():
     def symbol(qualname, section=""):
         return python_ref.Symbol(qualname=qualname, name=qualname.rsplit(".", 1)[1], obj=griffe.Class("X"), section=section)
