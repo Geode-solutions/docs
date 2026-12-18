@@ -92,6 +92,10 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Shows a "View deployment" link on the pull request (and on master) to the deployed site
+    environment:
+      name: ${{ github.event_name == 'pull_request' && 'preview' || 'production' }}
+      url: ${{ steps.deploy.outputs.url }}
     env:
       # Step conditions cannot read the secrets context: the deploy step tests these
       NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_TOKEN }}
@@ -111,15 +115,21 @@ jobs:
           name: site
           path: site
       - name: Deploy to Netlify
+        id: deploy
         if: env.NETLIFY_AUTH_TOKEN != '' && env.NETLIFY_SITE_ID != ''
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          deploy=(npx --yes netlify-cli@27.31.0 deploy --no-build --dir site --site "$NETLIFY_SITE_ID")
+          deploy=(npx --yes netlify-cli@27.31.0 deploy --no-build --json --dir site --site "$NETLIFY_SITE_ID")
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            "${deploy[@]}" --alias "pr-$PR_NUMBER" --message "Pull request #$PR_NUMBER at $GITHUB_SHA"
+            "${deploy[@]}" --alias "pr-$PR_NUMBER" --message "Pull request #$PR_NUMBER at $GITHUB_SHA" > deploy.json
+            url=$(jq -r .deploy_url deploy.json)
           elif [ "$GITHUB_REF" = refs/heads/master ]; then
-            "${deploy[@]}" --prod --message "master at $GITHUB_SHA"
+            "${deploy[@]}" --prod --message "master at $GITHUB_SHA" > deploy.json
+            url=$(jq -r '.url // .deploy_url' deploy.json)
           else
-            "${deploy[@]}" --message "$GITHUB_REF_NAME at $GITHUB_SHA"
+            "${deploy[@]}" --message "$GITHUB_REF_NAME at $GITHUB_SHA" > deploy.json
+            url=$(jq -r .deploy_url deploy.json)
           fi
+          echo "Deployed to $url"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
