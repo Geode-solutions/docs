@@ -45,8 +45,9 @@ package `llms/<package>.txt`, the pages of each package by language
 [`.vitepress/agents.mjs`](.vitepress/agents.mjs),
 which still runs without the generated reference and then lists the hand-written pages
 only). `node scripts/check-agent-files.mjs` checks their links in the built site,
-`node scripts/check-anchors.mjs` checks that the `#anchor` of every link of every built
-page names an `id` of its target page (VitePress checks the pages, not the anchors), and
+`node scripts/check-anchors.mjs` checks that every internal link of every built page, and
+every target of `_redirects`, names an existing file, and that its `#anchor` names an `id`
+of the target page (VitePress checks the pages of Markdown links, not their anchors), and
 `npm test` runs the unit tests of these scripts.
 
 ## Deployment

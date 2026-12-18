@@ -94,7 +94,8 @@ jobs:
       - name: Build the site
         run: npm run docs:build
       # llms.txt, llms/**/*.txt and symbols.json link only to files of the site, and
-      # the #anchor of every link of every page names an id of its target page
+      # every internal link of every page and of _redirects names a file of the site, and
+      # its #anchor an id of that page
       - name: Check the agent files and the anchors
         run: |
           node scripts/check-agent-files.mjs .vitepress/dist
