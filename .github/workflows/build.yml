@@ -136,8 +136,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # OpenGeode-GeosciencesIO is used by no guide code, but its CMake targets are
+          # rows of the table of the C++ project guide, checked against its archive
           for entry in OpenGeode:opengeode-core OpenGeode-IO:opengeode-io \
-            OpenGeode-Geosciences:opengeode-geosciences OpenGeode-Inspector:opengeode-inspector; do
+            OpenGeode-Geosciences:opengeode-geosciences OpenGeode-GeosciencesIO:opengeode-geosciencesio \
+            OpenGeode-Inspector:opengeode-inspector; do
             repo=${entry%%:*}
             version=$(jq -r --arg package "${entry#*:}" '.packages[$package]' .reference-cache/versions.lock.json)
             archive="$repo-$version-ubuntu.tar.gz"

@@ -4,9 +4,10 @@
 # The one source of this table: scripts/cmake-targets-table.mjs writes it into the page
 # guides/cpp-project.md (through the git-ignored guides/_partials/cmake-targets.md), and
 # scripts/guides/check_guides.py links the targets of the code of the guides with it.
-# check_guides.py also checks it: with the reference, each library is a documented class
-# whose header is <headers>/common.hpp; with --compile, each target is an imported target
-# of the installed package, and the folders of each package are all listed.
+# check_guides.py also checks it: with the reference, each library is a class of the C++
+# index and each geode/<headers>/ folder holds documented headers; with --compile, each
+# package of the table installed under the prefixes has exactly the imported targets the
+# table lists for it (the add_library(... IMPORTED) of its <package>_*_target.cmake).
 
 targets:
   - { headers: basic, package: OpenGeode, target: OpenGeode::basic, library: geode::OpenGeodeBasicLibrary }

@@ -55,12 +55,11 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 GUIDES_DIR = ROOT / "guides"
 # The pages outside guides/ whose code is checked as a guide's: the landing pages of the
-# reference
-REFERENCE_PAGES = (
-    "reference/index.md",
-    "reference/cpp/index.md",
-    "reference/python/index.md",
-    "reference/vease/index.md",
+# reference, reference/index.md and reference/<section>/index.md
+REFERENCE_PAGES = tuple(
+    path.relative_to(ROOT).as_posix()
+    for pattern in ("reference/index.md", "reference/*/index.md")
+    for path in sorted(ROOT.glob(pattern))
 )
 CACHE_DIR = ROOT / ".reference-cache"
 PYTHON = CACHE_DIR / "py" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

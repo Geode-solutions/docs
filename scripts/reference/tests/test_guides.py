@@ -230,6 +230,12 @@ def test_check_links(tmp_path):
 
 
 def test_the_landing_pages_of_the_reference_are_checked_too():
+    assert check_guides.REFERENCE_PAGES == (
+        "reference/index.md",
+        "reference/cpp/index.md",
+        "reference/python/index.md",
+        "reference/vease/index.md",
+    )
     pages = check_guides.load_pages(others=check_guides.REFERENCE_PAGES)
     names = [page.name for page in pages]
     assert names[0].startswith("guides/")
