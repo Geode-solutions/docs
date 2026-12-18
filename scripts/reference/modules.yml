@@ -30,11 +30,13 @@ modules:
   - { name: opengeode-geosciencesio, import: opengeode_geosciencesio, title: OpenGeode-GeosciencesIO, section: open-source }
   - { name: opengeode-inspector, import: opengeode_inspector, title: OpenGeode-Inspector, section: open-source }
   - { name: opengeode-inspector_geosciences, import: opengeode_inspector_geosciences, title: OpenGeode-Inspector Geosciences, section: open-source }
+  - { name: opengeode-stochastic, import: opengeode_stochastic, title: OpenGeode-Stochastic, section: open-source }
   - { name: geode-common, import: geode_common, title: Geode-Common, section: commercial }
   - { name: geode-conversion, import: geode_conversion, title: Geode-Conversion, section: commercial }
   - { name: geode-background, import: geode_background, title: Geode-Background, section: commercial }
   - { name: geode-simplex, import: geode_simplex, title: Geode-Simplex, section: commercial }
   - { name: geode-hybrid, import: geode_hybrid, title: Geode-Hybrid, section: commercial }
+  - { name: geode-hybrid_geosciences, import: geode_hybrid_geosciences, title: Geode-Hybrid Geosciences, section: commercial }
   - { name: geode-viewables, import: geode_viewables, title: Geode-Viewables, section: commercial }
   - { name: geode-explicit, import: geode_explicit, title: Geode-Explicit, section: commercial }
   - { name: geode-explicit_geosciences, import: geode_explicit_geosciences, title: Geode-Explicit Geosciences, section: commercial }

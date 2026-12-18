@@ -77,7 +77,8 @@ def test_modules_yml_lists_the_documented_packages():
     modules = versions.load_modules()
     names = [m.name for m in modules]
     assert names[0] == "opengeode-core"
-    assert "vease" in names and len(names) == 16
+    assert "vease" in names and len(names) == 18
+    assert {"opengeode-stochastic", "geode-hybrid_geosciences"} <= set(names)
     by_name = {m.name: m for m in modules}
     assert by_name["opengeode-core"].import_name == "opengeode"
     assert by_name["geode-explicit"].section == "commercial"
