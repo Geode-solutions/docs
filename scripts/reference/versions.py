@@ -182,8 +182,10 @@ def write_lock(resolved: dict[str, str], path: Path = LOCK_FILE) -> bool:
     return True
 
 
-def update_lock(modules: list[Module] | None = None, warnings: bool = True) -> dict[str, str]:
-    """Fetch the Versions files, resolve the modules, write the lock and return it."""
+def update_lock(modules: list[Module] | None = None, warnings: bool = False) -> dict[str, str]:
+    """Fetch the Versions files, resolve the modules, write the lock and return it; with
+    warnings, warn about the packages missing on either side (check_versions). The
+    generators run by build.py, which warns, update it without."""
     modules = load_modules() if modules is None else modules
     entries = fetch_versions()
     resolved = check_versions(modules, *entries) if warnings else resolve_versions(modules, *entries)[0]
