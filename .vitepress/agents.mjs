@@ -7,8 +7,10 @@
 // - /llms/<package>.txt: every page of a documented package, with its description;
 // - /symbols.json: qualified C++ and Python name -> language, kind, package and page URL.
 //
-// The reference pages and indexes exist only once `npm run reference` has run: without
-// them, the files list the hand-written pages only, and there is no symbols.json.
+// The site build needs the generated reference (`npm run reference`): hand-written pages link
+// to generated ones. This module still runs without the reference pages and indexes: the
+// files then list the hand-written pages only, and there is no symbols.json.
+// scripts/check-agent-files.mjs checks the links of the files in the built site.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -85,7 +87,7 @@ function pageInfo(source, fallbackTitle) {
 
 // The package a reference page documents: reference/cpp/<package>[/...],
 // reference/python/<package>[/...], or vease for reference/vease/*
-function packageOf(page) {
+export function packageOf(page) {
   const found = page.match(/^reference\/(cpp|python)\/([^/]+?)(?:\.md|\/.+)$/);
   if (found && found[2] !== "index") return found[2];
   if (/^reference\/vease\/.+/.test(page) && page !== "reference/vease/index.md") return "vease";
@@ -116,7 +118,7 @@ function sidebarLinks(items, group = "") {
 }
 
 // The source page of a site link: /reference/ -> reference/index.md
-function pageOfLink(link) {
+export function pageOfLink(link) {
   const clean = link.split("#")[0].replace(/\.html$/, "");
   const relative = clean.replace(/^\//, "");
   return relative === "" || relative.endsWith("/") ? `${relative}index.md` : `${relative}.md`;
@@ -126,8 +128,15 @@ function pageOfLink(link) {
 
 const markdownUrl = (page) => `/${page}`;
 
+// The name of a page in a list, without what its title adds for a browser tab:
+// "SurfaceMesh — C++ API (opengeode-core 20.8.0)" -> SurfaceMesh,
+// "Vease Python client (vease 4.4.0)" -> Vease Python client
+export function shortTitle(title) {
+  return title.split(" — ")[0].replace(/ \([^()]*\d+\.\d+[^()]*\)$/, "");
+}
+
 function entry(info, page, description = info.description) {
-  const text = info.title.split(" — ")[0];
+  const text = shortTitle(info.title);
   return `- [${text}](${markdownUrl(page)})${description ? `: ${description}` : ""}`;
 }
 
@@ -142,10 +151,18 @@ function packageEntryDescription(description) {
 const CLASS_KINDS = new Set(["class", "struct", "union"]);
 
 // The scope of a qualified name: geode::BRep::Range -> geode::BRep, opengeode.BRep.nb -> opengeode.BRep
-function scopeOf(qualname, language) {
+// A separator inside template arguments does not count: geode::A< geode::B > -> geode
+export function scopeOf(qualname, language) {
   const separator = language === "cpp" ? "::" : ".";
-  const index = qualname.lastIndexOf(separator);
-  return index < 0 ? "" : qualname.slice(0, index);
+  let depth = 0;
+  let last = -1;
+  for (let index = 0; index < qualname.length; index++) {
+    const char = qualname[index];
+    if (char === "<") depth++;
+    else if (char === ">") depth--;
+    else if (depth === 0 && qualname.startsWith(separator, index)) last = index;
+  }
+  return last < 0 ? "" : qualname.slice(0, last);
 }
 
 // The symbols of the indexes that are not class members (methods, attributes...): classes,
@@ -223,11 +240,15 @@ export async function writeAgentFiles(siteConfig) {
     found[kind].push(page);
     found.install ||= pythonInstall(info.get(page).body);
   }
+  // The Vease overview (hand-written) comes first in the pages of the generated Vease reference
+  if (packages.has("vease") && pageSet.has("reference/vease/index.md")) {
+    packages.get("vease").vease.unshift("reference/vease/index.md");
+  }
   const packageTitle = (name) => {
     const landing = [`reference/cpp/${name}.md`, `reference/python/${name}.md`].find((page) =>
       pageSet.has(page),
     );
-    return landing ? info.get(landing).title.split(" — ")[0] : name;
+    return landing ? shortTitle(info.get(landing).title) : name;
   };
 
   const llmsDir = path.join(outDir, "llms");
@@ -245,8 +266,8 @@ export async function writeAgentFiles(siteConfig) {
     if (found.cpp.length) summary.push(`C++: the public headers of ${release}.`);
     lines.push(`> The reference pages of ${release}. ${summary.join(" ")}`.trim(), "");
     lines.push(
-      "Each link is the Markdown source of a page: drop `.md` for its HTML. " +
-        `Symbols of every package: [/symbols.json](/symbols.json).`,
+      "Each link is the Markdown source of a page: drop `.md` for its HTML." +
+        (symbolCount ? " Symbols of every package: [/symbols.json](/symbols.json)." : ""),
       "",
     );
     const groups = [
@@ -321,7 +342,7 @@ export async function writeAgentFiles(siteConfig) {
       let line = entry(pageInfo, page);
       if (name && name !== "vease" && /^reference\/(cpp|python)\/[^/]+\.md$/.test(page)) {
         const version = versions[name] ? ` ${versions[name]}` : "";
-        line = `- [${pageInfo.title.split(" — ")[0]}](${markdownUrl(page)}): ${name}${version}${groupNote}, all pages in [/llms/${name}.txt](/llms/${name}.txt)`;
+        line = `- [${shortTitle(pageInfo.title)}](${markdownUrl(page)}): ${name}${version}${groupNote}, all pages in [/llms/${name}.txt](/llms/${name}.txt)`;
       }
       items.push(line);
     }

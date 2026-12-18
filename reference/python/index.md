@@ -1,3 +1,7 @@
+---
+description: "The Python API of the Geode-solutions modules: the classes and functions of the wheels on PyPI, by package, with how to install them."
+---
+
 # Python API
 
 The Python bindings shipped in the wheels: their classes and functions, with the documentation of

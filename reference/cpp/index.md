@@ -1,3 +1,7 @@
+---
+description: "The C++ API of the Geode-solutions modules: the classes and free functions of their public headers, by module, with how to get the pre-compiled packages."
+---
+
 # C++ API
 
 The classes and functions of the public C++ headers of each module, with their documentation.

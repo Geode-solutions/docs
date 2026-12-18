@@ -36,6 +36,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install Doxygen
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends doxygen
+      # The unit tests of the generators, one of which runs Doxygen
+      - name: Test the reference generators
+        run: uv run --project scripts/reference pytest -q scripts/reference/tests
       - name: Token
         uses: Geode-solutions/actions/install/token@master
         id: token
@@ -62,6 +65,8 @@ jobs:
           restore-keys: |
             reference-${{ runner.os }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-
       - run: npm ci
+      - name: Test the agent files scripts
+        run: npm test
       - name: Generate the reference
         env:
           # Without the App or the fallback token (pull requests from forks), the workflow
@@ -79,6 +84,9 @@ jobs:
           fi
       - name: Build the site
         run: npm run docs:build
+      # llms.txt, llms/<package>.txt and symbols.json link only to files of the site
+      - name: Check the agent files
+        run: node scripts/check-agent-files.mjs .vitepress/dist
       - uses: actions/upload-artifact@v7
         with:
           name: site
