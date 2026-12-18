@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 import { pagefindPlugin } from "vitepress-plugin-pagefind";
+import { phosphorIconsPlugin, phosphorSvg } from "./phosphor.mjs";
 
 const referenceDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../reference");
 
@@ -49,7 +50,10 @@ export default defineConfig({
   vite: {
     // Pagefind indexes the built site at the end of `vitepress build`, so there is no
     // separate indexing script. The language label of code blocks is not indexed.
-    plugins: [pagefindPlugin({ excludeSelector: ["div[class*='language-'] > span.lang"] })],
+    plugins: [
+      pagefindPlugin({ excludeSelector: ["div[class*='language-'] > span.lang"] }),
+      phosphorIconsPlugin(),
+    ],
   },
   head: [
     ["link", { rel: "icon", href: "/favicon.ico", sizes: "any" }],
@@ -117,15 +121,27 @@ export default defineConfig({
       ],
     },
 
+    // Phosphor icons, as everywhere in the brand
     socialLinks: [
-      { icon: "github", link: "https://github.com/Geode-solutions" },
-      { icon: "linkedin", link: "https://www.linkedin.com/company/geode-solutions/" },
-      { icon: "slack", link: "https://geode-solutions.com/#slack" },
       {
-        icon: {
-          svg: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1em" height="1em" preserveAspectRatio="xMidYMid meet" viewBox="0 0 24 24" style="-ms-transform: rotate(360deg); -webkit-transform: rotate(360deg); transform: rotate(360deg);"><path fill="currentColor" d="m20 8l-8 5l-8-5V6l8 5l8-5m0-2H4c-1.11 0-2 .89-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z"/></svg>',
-        },
+        icon: { svg: phosphorSvg("github-logo") },
+        link: "https://github.com/Geode-solutions",
+        ariaLabel: "GitHub",
+      },
+      {
+        icon: { svg: phosphorSvg("linkedin-logo") },
+        link: "https://www.linkedin.com/company/geode-solutions/",
+        ariaLabel: "LinkedIn",
+      },
+      {
+        icon: { svg: phosphorSvg("slack-logo") },
+        link: "https://geode-solutions.com/#slack",
+        ariaLabel: "Slack",
+      },
+      {
+        icon: { svg: phosphorSvg("envelope-simple") },
         link: "mailto:contact@geode-solutions.com",
+        ariaLabel: "Email",
       },
     ],
   },
