@@ -45,14 +45,23 @@ A mesh is created empty with the static `create()` and modified through its buil
 The code below builds this surface: 11 vertices and 6 polygons. The next guide,
 [Builders](/guides/builders), explains each call.
 
+::: tip C++ blocks
+The C++ blocks of this page follow each other in the body of `main()`. They initialize
+the libraries they use, as every program must do once before any other call: see
+[Initialize the libraries](/guides/cpp-project#initialize-the-libraries).
+:::
+
 ::: code-group
 
 ```cpp [C++]
 #include <geode/geometry/bounding_box.hpp>
 #include <geode/geometry/point.hpp>
 #include <geode/mesh/builder/polygonal_surface_builder.hpp>
+#include <geode/mesh/common.hpp>
 #include <geode/mesh/core/polygonal_surface.hpp>
 #include <geode/mesh/core/surface_edges.hpp>
+
+geode::OpenGeodeMeshLibrary::initialize();
 
 auto surface = geode::PolygonalSurface2D::create();
 auto builder = geode::PolygonalSurfaceBuilder2D::create( *surface );

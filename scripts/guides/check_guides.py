@@ -21,8 +21,9 @@ index this script reads in .reference-cache, and the reference pages:
     ```cpp [src/a.cpp]```) are written to that path and built as a project when one of
     them is a CMakeLists.txt: its executables run, then its tests if it enables them;
   - the other `cpp` blocks of a page make one program: their includes first, then the
-    blocks starting with `template` or `namespace`, then `main`, which initializes the
-    libraries of the included headers and runs the other blocks in order.
+    blocks starting with `template` or `namespace`, then `main`, which runs the other
+    blocks in order. The program initializes no library by itself: the blocks must, as a
+    reader's program does.
   --skip-python --skip-reference --compile checks the C++ code alone, without the
   generated reference.
 
@@ -84,26 +85,6 @@ CPP_PACKAGES = (
     "opengeode-geosciencesio",
     "opengeode-inspector",
 )
-
-# The library initialized first in a generated program, by CMake target: its header and
-# its class. Initializing a library initializes the libraries it depends on.
-LIBRARY_INITIALIZERS = {
-    "OpenGeode::model": ("geode/model/common.hpp", "geode::OpenGeodeModelLibrary"),
-    "OpenGeode-IO::mesh": ("geode/io/mesh/common.hpp", "geode::OpenGeodeIOMeshLibrary"),
-    "OpenGeode-IO::model": ("geode/io/model/common.hpp", "geode::OpenGeodeIOModelLibrary"),
-    "OpenGeode-Geosciences::explicit": (
-        "geode/geosciences/explicit/common.hpp",
-        "geode::OpenGeodeGeosciencesExplicitLibrary",
-    ),
-    "OpenGeode-Inspector::inspection": (
-        "geode/inspector/inspection/common.hpp",
-        "geode::OpenGeodeInspectorInspectionLibrary",
-    ),
-    "OpenGeode-Inspector::validity": (
-        "geode/inspector/validity/common.hpp",
-        "geode::OpenGeodeInspectorValidityLibrary",
-    ),
-}
 
 FENCE_RE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 TITLE_RE = re.compile(r"\[([^\]]*)\]")
@@ -346,21 +327,15 @@ def program_of(blocks: list[Block]) -> tuple[str, list[str]]:
         text = "\n".join(body).strip("\n")
         (declarations if is_declaration(block.code) else statements).append(text)
     targets = targets_of(includes)
-    initializers = [LIBRARY_INITIALIZERS[target] for target in targets if target in LIBRARY_INITIALIZERS]
-    for header, _ in initializers:
-        includes.setdefault(f"#include <{header}>", None)
     indented = "\n\n".join(
         "\n".join(f"    {line}" if line else "" for line in statement.splitlines())
         for statement in statements
     )
-    initialize = "\n".join(f"    {library}::initialize();" for _, library in initializers)
     program = (
         "\n".join(includes)
         + "\n\n"
         + "\n\n".join(declarations)
         + "\n\nint main()\n{\n"
-        + initialize
-        + "\n\n"
         + indented
         + "\n    return 0;\n}\n"
     )
@@ -373,8 +348,6 @@ def targets_of(includes) -> list[str]:
         match = INCLUDE_RE.match(include)
         if match and (found := cmake_target(match.group(1))):
             targets[found[1]] = None
-    # The model library is always initialized: it registers the mesh types
-    targets.setdefault("OpenGeode::model", None)
     return list(targets)
 
 

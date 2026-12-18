@@ -9,7 +9,14 @@ A mesh or a model may be built or loaded with errors: isolated or colocated vert
 degenerated or intersecting elements, wrong adjacencies, a broken model topology.
 [OpenGeode-Inspector](/reference/python/opengeode-inspector) finds them. Install the
 `opengeode-inspector` wheel, or link the `OpenGeode-Inspector::inspection` and
-`OpenGeode-Inspector::validity` CMake targets (see [Install](/guides/install)).
+`OpenGeode-Inspector::validity` CMake targets (see
+[Use OpenGeode in a C++ project](/guides/cpp-project)).
+
+::: tip C++ blocks
+The C++ blocks of this page follow each other in the body of `main()`. They initialize
+the libraries they use, as every program must do once before any other call: see
+[Initialize the libraries](/guides/cpp-project#initialize-the-libraries).
+:::
 
 ## The example surface
 
@@ -19,8 +26,11 @@ The surface below has a triangle and an isolated vertex, vertex 3, used by no tr
 
 ```cpp [C++]
 #include <geode/geometry/point.hpp>
+#include <geode/inspector/inspection/common.hpp>
 #include <geode/mesh/builder/triangulated_surface_builder.hpp>
 #include <geode/mesh/core/triangulated_surface.hpp>
+
+geode::OpenGeodeInspectorInspectionLibrary::initialize();
 
 auto surface = geode::TriangulatedSurface2D::create();
 auto builder = geode::TriangulatedSurfaceBuilder2D::create( *surface );
@@ -142,8 +152,11 @@ the object has no issue, else the list of the issues.
 
 ```cpp [C++]
 #include <geode/inspector/validity/brep_validity.hpp>
+#include <geode/inspector/validity/common.hpp>
 #include <geode/inspector/validity/object_validity.hpp>
 #include <geode/inspector/validity/surface_validity.hpp>
+
+geode::OpenGeodeInspectorValidityLibrary::initialize();
 
 const auto surface_validity = geode::is_surface_valid( *surface );
 // static_cast< bool >( surface_validity ): false, surface_validity.nb_issues(): 1

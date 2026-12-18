@@ -26,6 +26,12 @@ The `save_*` function of each type returns the files it wrote (some formats writ
 files). The `load_*` function returns all the objects of the file, as some formats hold
 several; `load_one` returns the only one, and raises an exception otherwise.
 
+::: tip C++ blocks
+The C++ blocks of this page follow each other in the body of `main()`. They initialize
+the libraries they use, as every program must do once before any other call: see
+[Initialize the libraries](/guides/cpp-project#initialize-the-libraries).
+:::
+
 ::: code-group
 
 ```cpp [C++]
@@ -35,6 +41,9 @@ several; `load_one` returns the only one, and raises an exception otherwise.
 #include <geode/mesh/core/triangulated_surface.hpp>
 #include <geode/mesh/io/triangulated_surface_input.hpp>
 #include <geode/mesh/io/triangulated_surface_output.hpp>
+#include <geode/model/common.hpp>
+
+geode::OpenGeodeModelLibrary::initialize();
 
 auto surface = geode::TriangulatedSurface3D::create();
 auto builder = geode::TriangulatedSurfaceBuilder3D::create( *surface );

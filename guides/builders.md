@@ -22,14 +22,23 @@ builder matching the real type of the mesh; in Python,
 [`opengeode.builder`](/reference/python/opengeode-core/basic#opengeode.builder) does the
 same for any mesh or model. A model builder is constructed on its model.
 
+::: tip C++ blocks
+The C++ blocks of this page follow each other in the body of `main()`. They initialize
+the libraries they use, as every program must do once before any other call: see
+[Initialize the libraries](/guides/cpp-project#initialize-the-libraries).
+:::
+
 ::: code-group
 
 ```cpp [C++]
 #include <geode/mesh/builder/surface_mesh_builder.hpp>
 #include <geode/mesh/builder/triangulated_surface_builder.hpp>
 #include <geode/mesh/core/triangulated_surface.hpp>
+#include <geode/model/common.hpp>
 #include <geode/model/representation/builder/brep_builder.hpp>
 #include <geode/model/representation/core/brep.hpp>
+
+geode::OpenGeodeModelLibrary::initialize();
 
 auto mesh = geode::TriangulatedSurface3D::create();
 // The builder of the exact type, to use its own functions (create_triangle...)

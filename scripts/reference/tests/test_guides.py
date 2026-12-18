@@ -134,11 +134,11 @@ def test_program_of():
         block("#include <geode/mesh/core/point_set.hpp>\nset->nb_vertices();"),
     ]
     program, targets = check_guides.program_of(blocks)
-    assert targets == ["OpenGeode::mesh", "OpenGeode-IO::mesh", "OpenGeode::model"]
+    assert targets == ["OpenGeode::mesh", "OpenGeode-IO::mesh"]
     assert program.count("#include <geode/mesh/core/point_set.hpp>") == 1
     assert program.index("namespace mine") < program.index("int main()")
-    assert "    geode::OpenGeodeIOMeshLibrary::initialize();" in program
-    assert "    geode::OpenGeodeModelLibrary::initialize();" in program
+    # The blocks initialize the libraries themselves, as a reader's program does
+    assert "initialize()" not in program
     assert program.index("auto set") < program.index("set->nb_vertices();") < program.index("return 0;")
 
 

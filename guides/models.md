@@ -19,17 +19,26 @@ mesh. [`BRep`](/reference/cpp/opengeode-core/BRep), for Boundary Representation,
 their meshes. The rest of the guide reads this model; [Builders](/guides/builders)
 explains how to build one yourself.
 
+::: tip C++ blocks
+The C++ blocks of this page follow each other in the body of `main()`. They initialize
+the libraries they use, as every program must do once before any other call: see
+[Initialize the libraries](/guides/cpp-project#initialize-the-libraries).
+:::
+
 ::: code-group
 
 ```cpp [C++]
 #include <geode/geometry/bounding_box.hpp>
 #include <geode/geometry/point.hpp>
 #include <geode/mesh/core/surface_mesh.hpp>
+#include <geode/model/common.hpp>
 #include <geode/model/helpers/simplicial_brep_creator.hpp>
 #include <geode/model/mixin/core/block.hpp>
 #include <geode/model/mixin/core/line.hpp>
 #include <geode/model/mixin/core/surface.hpp>
 #include <geode/model/representation/core/brep.hpp>
+
+geode::OpenGeodeModelLibrary::initialize();
 
 geode::BoundingBox3D box;
 box.add_point( geode::Point3D{ { 0., 0., 0. } } );

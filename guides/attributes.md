@@ -17,13 +17,22 @@ polygons of a surface, the polyhedra of a solid, the edges once they are enabled
 manager follows the mesh: when a builder creates, deletes or permutes elements, every
 attribute of the manager is resized or reordered with them.
 
+::: tip C++ blocks
+The C++ blocks of this page follow each other in the body of `main()`. They initialize
+the libraries they use, as every program must do once before any other call: see
+[Initialize the libraries](/guides/cpp-project#initialize-the-libraries).
+:::
+
 ::: code-group
 
 ```cpp [C++]
 #include <geode/basic/attribute_manager.hpp>
 #include <geode/geometry/point.hpp>
 #include <geode/mesh/builder/triangulated_surface_builder.hpp>
+#include <geode/mesh/common.hpp>
 #include <geode/mesh/core/triangulated_surface.hpp>
+
+geode::OpenGeodeMeshLibrary::initialize();
 
 auto surface = geode::TriangulatedSurface3D::create();
 auto builder = geode::TriangulatedSurfaceBuilder3D::create( *surface );
