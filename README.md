@@ -42,7 +42,9 @@ fails on dead links. For AI agents and other programs, it also writes `sitemap.x
 Markdown source of each page next to its HTML (`<page>.md`), `llms.txt`,
 `llms/<package>.txt` and `symbols.json` (see [`.vitepress/agents.mjs`](.vitepress/agents.mjs),
 which still runs without the generated reference and then lists the hand-written pages
-only). `node scripts/check-agent-files.mjs` checks their links in the built site, and
+only). `node scripts/check-agent-files.mjs` checks their links in the built site,
+`node scripts/check-anchors.mjs` checks that the `#anchor` of every link of every built
+page names an `id` of its target page (VitePress checks the pages, not the anchors), and
 `npm test` runs the unit tests of these scripts.
 
 ## Deployment
