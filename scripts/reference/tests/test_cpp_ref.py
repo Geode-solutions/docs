@@ -1219,3 +1219,255 @@ def test_an_example_in_its_own_code_block_is_left_alone():
 def test_only_documentation_blocks_are_cleaned(line):
     header = f"{line}\nExample:\n    code();\n@extends Corners\n"
     assert cpp_ref.clean_doc_comments(header) == header
+
+
+# --- inherited members ------------------------------------------------------------------
+
+
+def class_xml(qualname, bases=(), members=(), template=(), refid=None):
+    """The compounddef of a class: bases are (name, refid) pairs, members (name, kind,
+    brief) triples (kind: method, static, ctor, assign, typedef, private), template the
+    names of its index_t parameters, or pack parameters written `...Name`."""
+    refid = refid or "class" + qualname.replace("::", "_1_1")
+    escape = {"<": "&lt;", ">": "&gt;"}
+    lines = [f'<compounddef id="{refid}" kind="class" language="C++" prot="public">']
+    lines.append(f"<compoundname>{qualname}</compoundname>")
+    for name, base_refid in bases:
+        attribute = f' refid="{base_refid}"' if base_refid else ""
+        text = "".join(escape.get(char, char) for char in name)
+        lines.append(f'<basecompoundref{attribute} prot="public" virt="non-virtual">{text}</basecompoundref>')
+    if template:
+        lines.append("<templateparamlist>")
+        for param in template:
+            if param.startswith("..."):
+                lines.append(f"<param><type>class...</type><declname>{param[3:]}</declname></param>")
+            else:
+                lines.append(f"<param><type>index_t</type><declname>{param}</declname></param>")
+        lines.append("</templateparamlist>")
+    lines.append('<sectiondef kind="public-func">')
+    short = qualname.rsplit("::", 1)[-1]
+    for index, (name, kind, brief) in enumerate(members):
+        member_kind = "typedef" if kind == "typedef" else "function"
+        prot = "private" if kind == "private" else "public"
+        static = "yes" if kind == "static" else "no"
+        lines += [
+            f'<memberdef kind="{member_kind}" id="{refid}_m{index}" prot="{prot}" static="{static}">',
+            "<type>int</type>",
+            "<argsstring>()</argsstring>" if member_kind == "function" else "<argsstring></argsstring>",
+            f"<name>{name}</name>",
+            f"<qualifiedname>{qualname}::{name}</qualifiedname>",
+            f"<briefdescription><para>{brief}</para></briefdescription>" if brief else "<briefdescription/>",
+            "<detaileddescription/>",
+            f'<location file="geode/a/{short.lower()}.hpp" line="1"/>',
+            "</memberdef>",
+        ]
+    lines += ["</sectiondef>", "<briefdescription/>", "<detaileddescription/>"]
+    lines.append(f'<location file="geode/a/{short.lower()}.hpp" line="1"/>')
+    lines.append("</compounddef>")
+    return cpp_ref.parse_compound(ET.fromstring("\n".join(lines)))
+
+
+def inherited_pages(packages):
+    """The pages of packages {name: [classes]}, their inherited members added."""
+    built = [cpp_ref.Package(module(name), "1.0.0", classes, []) for name, classes in packages.items()]
+    pages_of = {package.module.name: cpp_ref.render_package(package)[0] for package in built}
+    cpp_ref.add_inherited_members(built, pages_of)
+    return {page.qualname: page.markdown for pages in pages_of.values() for page in pages if page.qualname}
+
+
+def inherited_section(markdown):
+    return markdown.split("## Inherited members {#inherited-members}", 1)[1]
+
+
+def group_headings(markdown):
+    """The (base, link, anchor) of the `From <Base>` groups of a page."""
+    pattern = r"^### From \[`(.+?)`\]\((.+?)\) \{#(inherited-[^}]+)\}$"
+    return re.findall(pattern, inherited_section(markdown), re.MULTILINE)
+
+
+def bases(markdown):
+    return [base for base, _, _ in group_headings(markdown)]
+
+
+def row(name, link, kind, description=""):
+    return f"| [`{name}`]({link}) | {kind} | {description} |"
+
+
+def test_inherited_members_are_grouped_by_base_nearest_first():
+    pages = inherited_pages(
+        {
+            "core": [
+                class_xml("geode::Root", members=[("root_method", "method", "")]),
+                class_xml("geode::Left", [("geode::Root", "classgeode_1_1Root")], [("left_method", "method", "")]),
+                class_xml("geode::Right", members=[("right_method", "static", "Right brief.")]),
+                class_xml(
+                    "geode::Model",
+                    [("geode::Left", "classgeode_1_1Left"), ("geode::Right", "classgeode_1_1Right")],
+                    [("own", "method", "")],
+                ),
+            ]
+        }
+    )
+    model = pages["geode::Model"]
+    assert group_headings(model) == [
+        ("Left", "/reference/cpp/core/Left", "inherited-Left"),
+        ("Right", "/reference/cpp/core/Right", "inherited-Right"),
+        ("Root", "/reference/cpp/core/Root", "inherited-Root"),
+    ]
+    section = inherited_section(model)
+    assert (
+        "{#inherited-Left}\n\n| Member | Kind | Description |\n| --- | --- | --- |\n"
+        + row("left_method", "/reference/cpp/core/Left#geode.Left.left_method", "method")
+        + "\n"
+    ) in section
+    right = row("right_method", "/reference/cpp/core/Right#geode.Right.right_method", "static method", "Right brief.")
+    assert right in section
+    assert row("root_method", "/reference/cpp/core/Root#geode.Root.root_method", "method") in section
+    assert "`own`" not in section
+    # The section comes after the members of the class
+    assert model.index("{#geode.Model.own}") < model.index("{#inherited-members}")
+
+
+def test_overridden_and_hidden_members_are_not_inherited():
+    pages = inherited_pages(
+        {
+            "core": [
+                class_xml(
+                    "geode::Base0",
+                    members=[("deep", "method", ""), ("shadowed", "method", ""), ("kept", "method", "")],
+                ),
+                class_xml(
+                    "geode::Base1",
+                    [("geode::Base0", "classgeode_1_1Base0")],
+                    [
+                        ("Base1", "ctor", ""),
+                        ("operator=", "assign", ""),
+                        ("overridden", "method", ""),
+                        ("shadowed", "method", ""),
+                        ("secret", "private", ""),
+                        ("Type", "typedef", "The type."),
+                    ],
+                ),
+                class_xml(
+                    "geode::Derived",
+                    [("geode::Base1", "classgeode_1_1Base1")],
+                    [("overridden", "method", ""), ("deep", "method", "")],
+                ),
+            ]
+        }
+    )
+    section = inherited_section(pages["geode::Derived"])
+    names = re.findall(r"^\| \[`([^`]+)`\]", section, re.MULTILINE)
+    # Base1 first: its constructor, assignment and private members are not inherited, and
+    # Derived overrides `overridden`; Base0: Derived hides `deep`, Base1 hides `shadowed`
+    assert names == ["shadowed", "Type", "kept"]
+    assert "| typedef | The type. |" in section
+
+
+def test_template_bases_link_to_the_template_page_with_their_arguments():
+    pages = inherited_pages(
+        {
+            "core": [
+                class_xml("geode::Inner", members=[("inner", "method", "")], template=["dimension"]),
+                class_xml(
+                    "geode::Corners",
+                    [("geode::Inner< dimension >", "classgeode_1_1Inner")],
+                    [("nb_corners", "method", "Number of corners.")],
+                    template=["dimension"],
+                ),
+                class_xml("geode::BRep", [("geode::Corners< 3 >", "classgeode_1_1Corners")], [("own", "method", "")]),
+            ]
+        }
+    )
+    brep = pages["geode::BRep"]
+    assert group_headings(brep) == [
+        ("Corners< 3 >", "/reference/cpp/core/Corners", "inherited-Corners-3"),
+        ("Inner< 3 >", "/reference/cpp/core/Inner", "inherited-Inner-3"),
+    ]
+    section = inherited_section(brep)
+    link = "/reference/cpp/core/Corners#geode.Corners.nb_corners"
+    assert row("nb_corners", link, "method", "Number of corners.") in section
+    # The anchors exist on the template page
+    assert "{#geode.Corners.nb_corners}" in pages["geode::Corners"]
+    assert "{#geode.Inner.inner}" in pages["geode::Inner"]
+
+
+def test_bases_of_other_packages_link_to_their_pages():
+    pages = inherited_pages(
+        {
+            "opengeode-core": [class_xml("geode::Identifier", members=[("id", "method", "")])],
+            "geode-other": [
+                class_xml("geode::Mixin", members=[("mix", "method", "")], refid="classgeode_1_1Mixin"),
+                class_xml(
+                    "geode::Model",
+                    # A base of another Doxygen run has no refid, and is named as written
+                    [("Identifier", None), ("geode::Mixin", "classgeode_1_1Mixin"), ("std::runtime_error", None)],
+                    [("own", "method", "")],
+                ),
+            ],
+        }
+    )
+    model = pages["geode::Model"]
+    assert group_headings(model) == [
+        ("Identifier", "/reference/cpp/opengeode-core/Identifier", "inherited-Identifier"),
+        ("Mixin", "/reference/cpp/geode-other/Mixin", "inherited-Mixin"),
+    ]
+    section = inherited_section(model)
+    assert row("id", "/reference/cpp/opengeode-core/Identifier#geode.Identifier.id", "method") in section
+    assert row("mix", "/reference/cpp/geode-other/Mixin#geode.Mixin.mix", "method") in section
+    assert "runtime_error" not in section
+
+
+def test_a_parameter_pack_base_gives_one_group_per_class():
+    pages = inherited_pages(
+        {
+            "core": [
+                class_xml("geode::First", members=[("first", "method", ""), ("shared", "method", "")]),
+                class_xml("geode::Second", members=[("second", "method", ""), ("shared", "method", "")]),
+                class_xml("geode::Add", [("Inspectors...", None)], template=["Mesh", "...Inspectors"]),
+                class_xml("geode::Inspector", [("geode::Add< Mesh, First, Second >", "classgeode_1_1Add")]),
+            ]
+        }
+    )
+    section = inherited_section(pages["geode::Inspector"])
+    assert bases(pages["geode::Inspector"]) == ["First", "Second"]
+    assert row("first", "/reference/cpp/core/First#geode.First.first", "method") in section
+    # Declared by both bases: a call on the class is ambiguous
+    assert row("shared", "/reference/cpp/core/First#geode.First.shared", "method, ambiguous") in section
+    assert row("shared", "/reference/cpp/core/Second#geode.Second.shared", "method, ambiguous") in section
+    assert "A member marked ambiguous is declared by several bases" in section
+
+
+def test_no_inherited_section_without_inherited_members():
+    pages = inherited_pages(
+        {
+            "core": [
+                class_xml("geode::Empty", members=[("Empty", "ctor", "")]),
+                class_xml("geode::Alone", [("geode::Empty", "classgeode_1_1Empty"), ("absl::Base", None)]),
+                class_xml("geode::Plain", members=[("own", "method", "")]),
+            ]
+        }
+    )
+    assert "Inherited members" not in pages["geode::Alone"]
+    assert "Inherited members" not in pages["geode::Plain"]
+    assert cpp_ref.render_inherited(cpp_ref.parse_compound(ET.fromstring(BREP_BASES_XML)), []) == ""
+
+
+def test_table_cells_escape_pipes_and_newlines():
+    member = cpp_ref.InheritedMember("operator|", "method", "A `a | b`\nB.", "/b#x")
+    group = cpp_ref.InheritedGroup("Base", "/b", [member])
+    section = cpp_ref.render_inherited(parse(CLASS_XML), [group])
+    assert "| [`operator\\|`](/b#x) | method | A `a \\| b` B. |" in section
+
+
+def test_template_bindings_and_bound_bases():
+    assert cpp_ref.template_bindings(["index_t dimension"], "geode::Corners< 3 >") == {"dimension": "3"}
+    assert cpp_ref.template_bindings(["class Mesh", "class... Inspectors"], "Add< BRep, A< 1, 2 >, B >") == {
+        "Mesh": "BRep",
+        "Inspectors": ["A< 1, 2 >", "B"],
+    }
+    assert cpp_ref.bind_base("Inner< dimension >", {"dimension": "3"}) == ["Inner< 3 >"]
+    assert cpp_ref.bind_base("Inspectors...", {"Inspectors": ["A", "B"]}) == ["A", "B"]
+    assert cpp_ref.bind_base("Tuple< Ts... >", {"Ts": ["A", "B"]}) == ["Tuple< A, B >"]
+    assert cpp_ref.bind_base("Inspectors...", {}) == ["Inspectors..."]
+

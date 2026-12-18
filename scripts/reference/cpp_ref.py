@@ -567,6 +567,8 @@ class CppClass:
     detail: str = ""
     members: list[Member] = field(default_factory=list)
     inner_classes: list[str] = field(default_factory=list)
+    # The names the class declares, whatever their access: they hide the base members
+    declared: set[str] = field(default_factory=set)
 
 
 def split_qualname(qualname: str) -> list[str]:
@@ -945,12 +947,14 @@ def parse_compound(compound: ET.Element) -> CppClass | None:
         for inner in compound.findall("innerclass")
         if inner.get("prot", "public") == "public" and is_public_name(_text(inner))
     ]
-    members = []
+    members, declared = [], set()
     for section in compound.findall("sectiondef"):
         for element in section.findall("memberdef"):
+            declared.add(_text(element.find("name")).strip())
             member = parse_member(element)
             if member is not None:
                 members.append(member)
+    declared |= {split_qualname(_text(inner).strip())[-1] for inner in compound.findall("innerclass")}
     location = compound.find("location")
     include = _text(compound.find("includes")).strip()
     if not include and location is not None:
@@ -967,6 +971,7 @@ def parse_compound(compound: ET.Element) -> CppClass | None:
         detail=description(compound.find("detaileddescription")),
         members=members,
         inner_classes=inner,
+        declared=declared - {""},
     )
 
 
@@ -1237,6 +1242,263 @@ def _first_paragraph(text: str) -> str:
     return text.split("\n\n", 1)[0].replace("\n", " ")
 
 
+# --- inherited members ------------------------------------------------------------------
+
+# A class page lists the members of its own declaration; this section adds those it gets
+# from its public bases, so that a page shows everything callable on its class. One
+# Doxygen run documents one package, and its <listofallmembers> stops at the bases of
+# that package: the bases are walked here instead, through the classes of all packages.
+
+INHERITED_ANCHOR = "inherited-members"
+LICENSE_CLASS_RE = re.compile(r"LicenseChecker|LicenseScope")
+_KEYWORDS = frozenset({"class", "typename", "struct"})
+
+
+@dataclass
+class ClassPage:
+    """A documented class, its package and its page: the link and the member anchors."""
+
+    cls: CppClass
+    package: str
+    link: str
+    anchors: dict[str, tuple[str, str]] = field(default_factory=dict)
+
+
+@dataclass
+class InheritedMember:
+    name: str
+    kind: str  # method, static method, typedef, enum, attribute, static attribute
+    brief: str = ""
+    link: str = ""  # the member on the page of its class
+    # Declared by several bases: a call on the class must name the base (`Base::name`)
+    ambiguous: bool = False
+
+
+@dataclass
+class InheritedGroup:
+    base: str  # the base as the class names it, without geode::: `Corners< 3 >`
+    link: str  # the page of the base class
+    members: list[InheritedMember] = field(default_factory=list)
+
+
+class ClassRegistry:
+    """The class pages of all packages, by Doxygen refid within a package and by
+    qualified name (template arguments left out) across packages."""
+
+    def __init__(self, pages: list[ClassPage]) -> None:
+        self.by_refid: dict[tuple[str, str], ClassPage] = {}
+        self.by_name: dict[str, list[ClassPage]] = {}
+        for page in pages:
+            if page.cls.refid:
+                self.by_refid.setdefault((page.package, page.cls.refid), page)
+            self.by_name.setdefault(strip_template_args(page.cls.qualname), []).append(page)
+
+    def _named(self, name: str, package: str) -> ClassPage | None:
+        """The page of a class name written with its arguments (`geode::Corners< 3 >`):
+        an explicit specialization of these arguments, else the template itself; one of
+        package first."""
+        candidates = self.by_name.get(strip_template_args(name))
+        if not candidates:
+            return None
+        written = _normalize(name).replace(" ", "")
+
+        def rank(page: ClassPage) -> tuple[bool, bool, bool]:
+            exact = page.cls.qualname.replace(" ", "") == written
+            generic = "<" not in split_qualname(page.cls.qualname)[-1]
+            return (not exact, not generic, page.package != package)
+
+        return min(candidates, key=rank)
+
+    def lookup(self, name: str, scope: list[str], package: str, refid: str = "") -> ClassPage | None:
+        """The page of the class a base names, looked up from the enclosing scopes of the
+        class deriving from it; None for a class of no documented package (std, absl)."""
+        if refid and (package, refid) in self.by_refid:
+            return self.by_refid[(package, refid)]
+        written = name if name.startswith("geode::") or not scope else "::".join([*scope, name])
+        parts = split_qualname(written)
+        candidates = ["::".join(parts)]
+        candidates += ["::".join([*parts[:start], *parts[-1:]]) for start in range(len(parts) - 2, -1, -1)]
+        for candidate in candidates:
+            found = self._named(candidate, package)
+            if found is not None:
+                return found
+        return None
+
+
+def split_template_args(args: str) -> list[str]:
+    """The arguments of a template argument list: `A< 1, 2 >, 3` -> [`A< 1, 2 >`, `3`]."""
+    parts, depth, current = [], 0, ""
+    for char in args:
+        if char in "<([":
+            depth += 1
+        elif char in ">)]":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(current.strip())
+            current = ""
+            continue
+        current += char
+    if current.strip():
+        parts.append(current.strip())
+    return parts
+
+
+def template_bindings(template_params: list[str], name: str) -> dict[str, str | list[str]]:
+    """The values of the template parameters of a class in a name of it:
+    (`index_t dimension`, `Corners< 3 >`) -> {dimension: 3}; a parameter pack gets the
+    list of the remaining arguments."""
+    args = split_template_args(_template_args(name)) if "<" in name else []
+    bindings: dict[str, str | list[str]] = {}
+    for index, param in enumerate(template_params):
+        words = re.findall(r"[A-Za-z_]\w*", param.split("=", 1)[0])
+        if not words or words[-1] in _KEYWORDS:
+            continue
+        if "..." in param:
+            bindings[words[-1]] = args[index:]
+        elif index < len(args):
+            bindings[words[-1]] = args[index]
+    return bindings
+
+
+def bind_base(name: str, bindings: dict[str, str | list[str]]) -> list[str]:
+    """The names of a base of a class whose template parameters have these values:
+    `Corners< dimension >` -> [`Corners< 3 >`]; a pack expansion `Inspectors...` gives
+    one base per value of the pack."""
+    stripped = name.strip()
+    if stripped.endswith("...") and isinstance(bindings.get(stripped[:-3].strip()), list):
+        return list(bindings[stripped[:-3].strip()])
+
+    def replace(match: re.Match) -> str:
+        value = bindings.get(match.group(1))
+        if value is None:
+            return match.group(0)
+        if isinstance(value, list):
+            return ", ".join(value)
+        return value
+
+    return [re.sub(r"\b([A-Za-z_]\w*)\b(?:\s*\.\.\.)?", replace, name)]
+
+
+def member_kind(member: Member) -> str:
+    """The kind of a member as the inherited members name it."""
+    if member.kind == "function":
+        return "static method" if member.static else "method"
+    if member.kind == "variable":
+        return "static attribute" if member.static else "attribute"
+    return member.kind
+
+
+def is_inherited(member: Member, cls: CppClass) -> bool:
+    """Whether a member of a base class is inherited: not its constructors or assignment
+    operators (parse_member already leaves out the destructors and the non-public API)."""
+    if member.kind == "function" and member.name in (strip_template_args(cls.name), "operator="):
+        return False
+    return is_public_name(member.qualname)
+
+
+def inherited_groups(page: ClassPage, registry: ClassRegistry) -> list[InheritedGroup]:
+    """The members a class gets from its public bases, by base, nearest first (a
+    breadth-first walk, in the order of the declarations). A member is left out when a
+    class between it and the class, the class included, declares the same name (an
+    override or a hiding); a base reached twice (a diamond) is listed once. A name that
+    several bases declare is ambiguous on the class: such members are marked."""
+    groups: list[InheritedGroup] = []
+    visited = {page.cls.qualname}
+    queue = [(page, {}, frozenset(page.cls.declared))]
+    while queue:
+        current, bindings, hidden = queue.pop(0)
+        scope = split_qualname(current.cls.qualname)[:-1]
+        for base in current.cls.bases:
+            names = bind_base(base.name, bindings)
+            for name in names:
+                if LICENSE_CLASS_RE.search(name):
+                    continue
+                same_template = strip_template_args(name) == strip_template_args(base.name)
+                refid = base.refid if same_template else ""
+                target = registry.lookup(name, scope, current.package, refid)
+                if target is None or target.cls.qualname in visited:
+                    continue
+                visited.add(target.cls.qualname)
+                members: dict[str, InheritedMember] = {}
+                for member in target.cls.members:
+                    if member.name in hidden or member.name in members or not is_inherited(member, target.cls):
+                        continue
+                    anchor = target.anchors.get(member.qualname)
+                    members[member.name] = InheritedMember(
+                        name=member.name,
+                        kind=member_kind(member),
+                        brief=_first_paragraph(member.brief),
+                        link=f"{target.link}#{anchor[1]}" if anchor else "",
+                    )
+                if members:
+                    base_name = display_name(_normalize(name).strip())
+                    groups.append(InheritedGroup(base_name, target.link, list(members.values())))
+                queue.append(
+                    (target, template_bindings(target.cls.template_params, name), hidden | target.cls.declared)
+                )
+    counts: dict[str, int] = {}
+    for group in groups:
+        for member in group.members:
+            counts[member.name] = counts.get(member.name, 0) + 1
+    for group in groups:
+        for member in group.members:
+            member.ambiguous = counts[member.name] > 1
+    return groups
+
+
+def _table_cell(text: str) -> str:
+    """Text for a cell of a Markdown table: one line, its pipes escaped."""
+    return text.replace("\n", " ").replace("|", "\\|")
+
+
+def render_inherited(cls: CppClass, groups: list[InheritedGroup]) -> str:
+    """The Inherited members section of a class page: one `From <Base>` group per base,
+    the base linked to its page, then a table of its members (Member | Kind |
+    Description), each linked to its declaration on the page of the base. The Python
+    pages have the same layout. Empty when the class inherits no member."""
+    if not groups:
+        return ""
+    anchors = Anchors()
+    intro = (
+        f"The public members {code_span(cls.name)} gets from its bases, nearest base first, "
+        "without those it redeclares. Their declarations are on the pages of the bases."
+    )
+    if any(member.ambiguous for group in groups for member in group.members):
+        intro += (
+            " A member marked ambiguous is declared by several bases: name it through its base, "
+            f"{code_span('object.Base::name()')}."
+        )
+    parts = [render.heading(2, "Inherited members", INHERITED_ANCHOR), intro]
+    for group in groups:
+        slug = re.sub(r"[^A-Za-z0-9_]+", "-", group.base).strip("-")
+        title = f"From [{code_span(group.base)}]({group.link})"
+        parts.append(render.heading(3, title, anchors(f"inherited-{slug}")))
+        rows = ["| Member | Kind | Description |", "| --- | --- | --- |"]
+        for member in group.members:
+            name = f"[{code_span(member.name)}]({member.link})" if member.link else code_span(member.name)
+            kind = f"{member.kind}, ambiguous" if member.ambiguous else member.kind
+            rows.append(f"| {_table_cell(name)} | {kind} | {_table_cell(member.brief)} |")
+        parts.append("\n".join(rows))
+    return "\n\n".join(parts)
+
+
+def add_inherited_members(packages: list[Package], pages_of: dict[str, list[Page]]) -> None:
+    """Append the Inherited members section to the class pages of all packages, whose
+    bases may be classes of other packages."""
+    class_pages: list[tuple[Page, ClassPage]] = []
+    for package in packages:
+        by_qualname = {cls.qualname: cls for cls in package.classes}
+        for page in pages_of[package.module.name]:
+            if page.qualname in by_qualname:
+                found = ClassPage(by_qualname[page.qualname], package.module.name, page.link, page.members)
+                class_pages.append((page, found))
+    registry = ClassRegistry([found for _, found in class_pages])
+    for page, found in class_pages:
+        section = render_inherited(found.cls, inherited_groups(found, registry))
+        if section:
+            page.markdown = page.markdown.rstrip("\n") + "\n\n" + section + "\n"
+
+
 def resolve_links(markdown: str, links: dict[str, str]) -> str:
     """Resolve the class links of a page, looking a name up in the enclosing scopes:
     geode::foo::Base, then geode::Base."""
@@ -1267,6 +1529,7 @@ class Page:
     title: str = ""
     # Qualified name -> (kind, anchor) of the members documented on the page
     members: dict[str, tuple[str, str]] = field(default_factory=dict)
+    qualname: str = ""  # the class of a class page
 
 
 @dataclass
@@ -1428,7 +1691,9 @@ def render_package(package: Package) -> tuple[list[Page], dict[str, dict]]:
             version=package.version,
             found=found,
         )
-        pages.append(Page(base / f"{slugs[cls.qualname]}.md", links[cls.qualname], markdown, cls.name, found))
+        pages.append(
+            Page(base / f"{slugs[cls.qualname]}.md", links[cls.qualname], markdown, cls.name, found, cls.qualname)
+        )
         entries[cls.qualname] = {
             "name": cls.name,
             "kind": cls.kind,
@@ -1666,6 +1931,8 @@ def main(argv: list[str] | None = None) -> int:
                     log.warning("%s: also in %s, indexed there", qualname, index[qualname]["package"])
                 continue
             index[qualname] = entry
+
+    add_inherited_members(packages, pages_of)
 
     # Links between classes of all packages (bases), by qualified name
     links: dict[str, str] = {}
