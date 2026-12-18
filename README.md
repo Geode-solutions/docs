@@ -45,7 +45,7 @@ It needs these repository settings:
 
 | Name                 | Kind     | Use                                                    |
 | -------------------- | -------- | ------------------------------------------------------ |
-| `NETLIFY_AUTH_TOKEN` | secret   | Netlify personal access token                          |
+| `NETLIFY_TOKEN`      | secret   | Netlify personal access token (organization secret)    |
 | `NETLIFY_SITE_ID`    | secret   | ID of the Netlify site                                 |
 | `APP_ID`             | variable | GitHub App that reads the releases of the C++ packages |
 | `APP_PRIVATE_KEY`    | secret   | private key of that App                                |

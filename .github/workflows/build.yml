@@ -94,7 +94,7 @@ jobs:
     timeout-minutes: 10
     env:
       # Step conditions cannot read the secrets context: the deploy step tests these
-      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_TOKEN }}
       NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
     steps:
       # Only .nvmrc, for the Node version of the CLI
