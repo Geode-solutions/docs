@@ -187,6 +187,12 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           deploy=(npx --yes netlify-cli@27.31.0 deploy --no-build --json --dir site --site "$NETLIFY_SITE_ID")
+          # A preview (any deploy but master's production one) is never indexed: every page
+          # gets X-Robots-Tag: noindex, appended to the _headers that VitePress copies from
+          # public/ into the site. Production keeps public/_headers as it is.
+          if [ "$GITHUB_REF" != refs/heads/master ] || [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            printf '\n/*\n  X-Robots-Tag: noindex\n' >> site/_headers
+          fi
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             "${deploy[@]}" --alias "pr-$PR_NUMBER" --message "Pull request #$PR_NUMBER at $GITHUB_SHA" > deploy.json
             url=$(jq -r .deploy_url deploy.json)
