@@ -558,9 +558,57 @@ def member_summary(member: object | None, overloads: list[griffe.Function], limi
     return ""
 
 
-def table_cell(text: str) -> str:
-    """Plain text escaped for a cell of a Markdown table."""
-    return escape_text(text).replace("|", "\\|")
+def table_cell(text: str, *, markdown: bool = False) -> str:
+    """Text for a cell of a Markdown table: on one line, its pipes escaped. Plain text is
+    escaped for VitePress first (escape_text); Markdown (markdown=True) is kept."""
+    if not markdown:
+        text = escape_text(text)
+    return text.replace("\n", " ").replace("|", "\\|")
+
+
+def code_span(text: str) -> str:
+    """Inline code of any text, with enough backticks, escaped by escape_text."""
+    ticks = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return escape_text(f"{ticks}{pad}{text}{pad}{ticks}")
+
+
+# --- inherited members ------------------------------------------------------
+
+INHERITED_ANCHOR = "inherited-members"
+
+
+def inherited_section(intro: str, groups: list[tuple[str, str, list[tuple[str, str, str, str]]]]) -> str:
+    """The Inherited members section of a class page, the same in C++ and Python:
+
+        ## Inherited members {#inherited-members}
+        <intro>
+        ### From [`Base`](<base page>) {#inherited-Base}
+        | Member | Kind | Description |
+
+    groups: (base, link of its page, rows), nearest base first; rows: (member name, link
+    to its anchor on the page of the base or "", kind, description in Markdown). Empty
+    without groups."""
+    if not groups:
+        return ""
+    parts = [heading(2, "Inherited members", INHERITED_ANCHOR), intro]
+    used: set[str] = set()
+    for base, link, rows in groups:
+        slug = re.sub(r"[^A-Za-z0-9_]+", "-", base).strip("-")
+        anchor, count = f"inherited-{slug}", 1
+        while anchor in used:
+            count += 1
+            anchor = f"inherited-{slug}-{count}"
+        used.add(anchor)
+        parts.append(heading(3, f"From [{code_span(base)}]({link})", anchor))
+        table = ["| Member | Kind | Description |", "| --- | --- | --- |"]
+        for name, member_link, kind, description in rows:
+            cell = f"[{code_span(name)}]({member_link})" if member_link else code_span(name)
+            table.append(
+                f"| {table_cell(cell, markdown=True)} | {kind} | {table_cell(description, markdown=True)} |"
+            )
+        parts.append("\n".join(table))
+    return "\n\n".join(parts)
 
 
 def _class_heading_parts(cls: griffe.Class, level: int, anchor: str) -> list[str]:

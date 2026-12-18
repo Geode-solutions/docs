@@ -350,7 +350,7 @@ def test_inherited_members_by_base_nearest_first_without_overrides(inheriting):
         "The public members `Mesh` gets from its bases, nearest base first in the method resolution order"
     )
     assert (
-        "### Base {#inherited-Base}\n\nFrom [`Base`](/reference/python/pkg/Base):\n\n"
+        "### From [`Base`](/reference/python/pkg/Base) {#inherited-Base}\n\n"
         "| Member | Kind | Description |\n| --- | --- | --- |\n"
         "| [`make`](/reference/python/pkg/Base#pkg.Base.make) | method | Make, from the base. |\n"
         "| [`name`](/reference/python/pkg/Base#pkg.Base.name) | property | The name \\| of it. |\n\n"
@@ -358,13 +358,13 @@ def test_inherited_members_by_base_nearest_first_without_overrides(inheriting):
     # Mesh redefines shared; Base redefines make, which hides the make of Root
     assert "pkg.Base.shared" not in section
     assert "other.Root.make" not in section
-    assert section.index("### Base") < section.index("### other.Root")
+    assert section.index("### From [`Base`]") < section.index("### From [`other.Root`]")
 
 
 def test_inherited_members_of_a_base_of_another_package(inheriting):
     section = inherited(inheriting["/reference/python/pkg/Mesh"])
-    root = section[section.index("### other.Root") :]
-    assert root.startswith("### other.Root {#inherited-other.Root}\n\nFrom [`other.Root`](/reference/python/other/Root):")
+    root = section[section.index("### From [`other.Root`]") :]
+    assert root.startswith("### From [`other.Root`](/reference/python/other/Root) {#inherited-other-Root}\n\n| Member")
     assert "| [`root_method`](/reference/python/other/Root#other.Root.root_method) | method | Do the root thing. |" in root
     assert "| [`create`](/reference/python/other/Root#other.Root.create) | static method | Create a root. |" in root
     assert "| [`build`](/reference/python/other/Root#other.Root.build) | class method |  |" in root
@@ -383,3 +383,14 @@ def test_no_inherited_members_section_without_documented_bases(inheriting):
     assert "Inherited members" not in inheriting["/reference/python/other/Root"]
     assert "_Mixin" not in inherited(inheriting["/reference/python/pkg/Mesh"])
     assert "### mixed {#pkg.Mesh.mixed}" in inheriting["/reference/python/pkg/Mesh"]
+
+
+def test_a_failing_method_resolution_order_is_logged(caplog):
+    class Broken:
+        path = "pkg.Broken"
+
+        def mro(self):
+            raise ValueError("inconsistent bases")
+
+    assert python_ref.inherited_section(Broken(), "pkg", {}) == ""
+    assert "pkg.Broken: no inherited members, its method resolution order fails: inconsistent bases" in caplog.text

@@ -669,11 +669,7 @@ INLINE_TAGS = frozenset(
 def code_span(text: str) -> str:
     """Inline code, escaped for VitePress by render.escape_text."""
     text = _normalize(text).strip()
-    if not text:
-        return ""
-    ticks = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return render.escape_text(f"{ticks}{pad}{text}{pad}{ticks}")
+    return render.code_span(text) if text else ""
 
 
 def _prose(text: str | None) -> str:
@@ -1249,7 +1245,7 @@ def _first_paragraph(text: str) -> str:
 # Doxygen run documents one package, and its <listofallmembers> stops at the bases of
 # that package: the bases are walked here instead, through the classes of all packages.
 
-INHERITED_ANCHOR = "inherited-members"
+INHERITED_ANCHOR = render.INHERITED_ANCHOR
 LICENSE_CLASS_RE = re.compile(r"LicenseChecker|LicenseScope")
 _KEYWORDS = frozenset({"class", "typename", "struct"})
 
@@ -1446,40 +1442,39 @@ def inherited_groups(page: ClassPage, registry: ClassRegistry) -> list[Inherited
     return groups
 
 
-def _table_cell(text: str) -> str:
-    """Text for a cell of a Markdown table: one line, its pipes escaped."""
-    return text.replace("\n", " ").replace("|", "\\|")
-
-
 def render_inherited(cls: CppClass, groups: list[InheritedGroup]) -> str:
-    """The Inherited members section of a class page: one `From <Base>` group per base,
-    the base linked to its page, then a table of its members (Member | Kind |
-    Description), each linked to its declaration on the page of the base. The Python
-    pages have the same layout. Empty when the class inherits no member."""
-    if not groups:
-        return ""
-    anchors = Anchors()
+    """The Inherited members section of a class page (render.inherited_section): one
+    `From <Base>` group per base, the base linked to its page, then a table of its
+    members (Member | Kind | Description), each linked to its declaration on the page of
+    the base. Empty when the class inherits no member."""
     intro = (
         f"The public members {code_span(cls.name)} gets from its bases, nearest base first, "
         "without those it redeclares. Their declarations are on the pages of the bases."
     )
     if any(member.ambiguous for group in groups for member in group.members):
         intro += (
-            " A member marked ambiguous is declared by several bases: name it through its base, "
-            f"{code_span('object.Base::name()')}."
+            " A member marked ambiguous is declared by several bases: name it through its base "
+            f"({code_span('Base::name')})."
         )
-    parts = [render.heading(2, "Inherited members", INHERITED_ANCHOR), intro]
-    for group in groups:
-        slug = re.sub(r"[^A-Za-z0-9_]+", "-", group.base).strip("-")
-        title = f"From [{code_span(group.base)}]({group.link})"
-        parts.append(render.heading(3, title, anchors(f"inherited-{slug}")))
-        rows = ["| Member | Kind | Description |", "| --- | --- | --- |"]
-        for member in group.members:
-            name = f"[{code_span(member.name)}]({member.link})" if member.link else code_span(member.name)
-            kind = f"{member.kind}, ambiguous" if member.ambiguous else member.kind
-            rows.append(f"| {_table_cell(name)} | {kind} | {_table_cell(member.brief)} |")
-        parts.append("\n".join(rows))
-    return "\n\n".join(parts)
+    return render.inherited_section(
+        intro,
+        [
+            (
+                group.base,
+                group.link,
+                [
+                    (
+                        _normalize(member.name).strip(),
+                        member.link,
+                        f"{member.kind}, ambiguous" if member.ambiguous else member.kind,
+                        member.brief,
+                    )
+                    for member in group.members
+                ],
+            )
+            for group in groups
+        ],
+    )
 
 
 def add_inherited_members(packages: list[Package], pages_of: dict[str, list[Page]]) -> None:

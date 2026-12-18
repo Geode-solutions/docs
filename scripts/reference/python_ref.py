@@ -465,7 +465,7 @@ def render_package(
 
 # --- inherited members ------------------------------------------------------
 
-INHERITED_ANCHOR = "inherited-members"
+INHERITED_ANCHOR = render.INHERITED_ANCHOR
 # The special methods listed with the inherited members: the protocols a class gets from
 # a base (len(x), x[i], iteration...). The others (__eq__, __init__...) are left out.
 INHERITED_DUNDERS = frozenset({"__call__", "__contains__", "__getitem__", "__iter__", "__len__"})
@@ -507,7 +507,8 @@ def inherited_section(cls: griffe.Class, package: str, pages: dict[str, ClassPag
     members still hide the same names of farther bases, as Python resolves them."""
     try:
         mro = cls.mro()
-    except Exception:  # noqa: BLE001 - unresolvable bases: nothing to list
+    except Exception as error:  # noqa: BLE001 - unresolvable bases: nothing to list
+        log.warning("%s: no inherited members, its method resolution order fails: %s", cls.path, error)
         return ""
     hidden = set(render.class_members(cls))
     groups = []
@@ -522,25 +523,17 @@ def inherited_section(cls: griffe.Class, package: str, pages: dict[str, ClassPag
                 if name in hidden or not _is_inherited(name) or kind is None:
                     continue
                 link = f"{found.link}#{render.anchor_id(f'{found.qualname}.{name}')}"
-                summary = render.table_cell(render.member_summary(member, overloads))
-                rows.append(f"| [`{name}`]({link}) | {kind} | {summary} |")
+                summary = render.escape_text(render.member_summary(member, overloads))
+                rows.append((name, link, kind, summary))
             if rows:
-                name = base.name if found.package == package else found.qualname
-                groups.append((name, found.link, rows))
+                groups.append((base.name if found.package == package else found.qualname, found.link, rows))
         hidden |= set(members)
-    if not groups:
-        return ""
-    parts = [
-        render.heading(2, "Inherited members", INHERITED_ANCHOR),
+    intro = (
         f"The public members `{cls.name}` gets from its bases, nearest base first in the method "
         "resolution order, without those it redefines. Their documentation is on the pages of "
-        "the bases.",
-    ]
-    for name, link, rows in groups:
-        parts.append(render.heading(3, name, f"inherited-{render.anchor_id(name)}"))
-        parts.append(f"From [`{name}`]({link}):")
-        parts.append("\n".join(["| Member | Kind | Description |", "| --- | --- | --- |", *rows]))
-    return "\n\n".join(parts)
+        "the bases."
+    )
+    return render.inherited_section(intro, groups)
 
 
 def add_inherited_members(pages_of: dict[str, list[Page]]) -> None:

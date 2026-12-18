@@ -307,3 +307,28 @@ def test_member_kind_and_summary():
     assert kinds == {"s": "static method", "c": "class method", "p": "property", "m": "method", "Inner": None}
     assert render.member_summary(*members["s"]) == "Static."
     assert render.member_summary(*members["m"]) == ""
+
+
+def test_inherited_section_is_the_same_in_cpp_and_python():
+    assert render.inherited_section("Intro.", []) == ""
+    section = render.inherited_section(
+        "Intro.",
+        [
+            ("Corners< 3 >", "/c/Corners", [("nb", "/c/Corners#geode.Corners.nb", "method", "A `a | b`\nB.")]),
+            ("Corners< 3 >", "/c/Corners", [("operator|", "", "method", "")]),
+        ],
+    )
+    assert section == (
+        "## Inherited members {#inherited-members}\n\nIntro.\n\n"
+        "### From [`Corners< 3 >`](/c/Corners) {#inherited-Corners-3}\n\n"
+        "| Member | Kind | Description |\n| --- | --- | --- |\n"
+        "| [`nb`](/c/Corners#geode.Corners.nb) | method | A `a \\| b` B. |\n\n"
+        "### From [`Corners< 3 >`](/c/Corners) {#inherited-Corners-3-2}\n\n"
+        "| Member | Kind | Description |\n| --- | --- | --- |\n"
+        "| `operator\\|` | method |  |"
+    )
+
+
+def test_table_cell_of_plain_text_and_of_markdown():
+    assert render.table_cell("a <b> | c\nd") == "a &lt;b&gt; \\| c d"
+    assert render.table_cell("[`x | y`](/l)", markdown=True) == "[`x \\| y`](/l)"

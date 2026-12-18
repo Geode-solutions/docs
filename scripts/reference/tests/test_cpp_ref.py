@@ -1435,7 +1435,7 @@ def test_a_parameter_pack_base_gives_one_group_per_class():
     # Declared by both bases: a call on the class is ambiguous
     assert row("shared", "/reference/cpp/core/First#geode.First.shared", "method, ambiguous") in section
     assert row("shared", "/reference/cpp/core/Second#geode.Second.shared", "method, ambiguous") in section
-    assert "A member marked ambiguous is declared by several bases" in section
+    assert "A member marked ambiguous is declared by several bases: name it through its base (`Base::name`)." in section
 
 
 def test_no_inherited_section_without_inherited_members():
