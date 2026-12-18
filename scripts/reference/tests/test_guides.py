@@ -227,3 +227,25 @@ def test_check_links(tmp_path):
     assert "has no anchor #geode.Point.missing" in errors[0]
     assert "has no anchor #nowhere" in errors[1]
     assert "/reference/cpp/Missing is not a page" in errors[2]
+
+
+def test_the_landing_pages_of_the_reference_are_checked_too():
+    pages = check_guides.load_pages(others=check_guides.REFERENCE_PAGES)
+    names = [page.name for page in pages]
+    assert names[0].startswith("guides/")
+    assert names[-len(check_guides.REFERENCE_PAGES) :] == list(check_guides.REFERENCE_PAGES)
+    by_name = {page.name: page for page in pages}
+    assert [block.lang for block in by_name["reference/cpp/index.md"].blocks_of(check_guides.CPP_LANGS)] == ["cpp"]
+    assert any(block.runs for block in by_name["reference/python/index.md"].blocks_of(check_guides.PYTHON_LANGS))
+    # The Vease examples need the app: shown, not run, and the page says why
+    vease = by_name["reference/vease/index.md"]
+    assert all(not block.runs for block in vease.blocks_of(check_guides.PYTHON_LANGS))
+    assert "do not run them" in vease.path.read_text(encoding="utf-8")
+
+
+def test_program_names_are_unique_among_the_pages():
+    pages = check_guides.load_pages(others=check_guides.REFERENCE_PAGES)
+    names = [check_guides.program_name(page) for page in pages]
+    assert len(names) == len(set(names))
+    assert check_guides.program_name(Page(check_guides.GUIDES_DIR / "files.md")) == "files"
+    assert check_guides.program_name(Page(check_guides.ROOT / "reference/cpp/index.md")) == "reference_cpp_index"

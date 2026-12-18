@@ -1,4 +1,5 @@
-"""Check the code and the links of the guides (guides/*.md).
+"""Check the code and the links of the guides (guides/*.md) and of the landing pages of
+the reference (REFERENCE_PAGES).
 
     uv run --project scripts/reference scripts/guides/check_guides.py [PAGE ...]
         [--compile PREFIX ...] [--skip-python] [--skip-reference] [--allow-missing-cpp]
@@ -53,6 +54,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDES_DIR = ROOT / "guides"
+# The pages outside guides/ whose code is checked as a guide's: the landing pages of the
+# reference
+REFERENCE_PAGES = (
+    "reference/index.md",
+    "reference/cpp/index.md",
+    "reference/python/index.md",
+    "reference/vease/index.md",
+)
 CACHE_DIR = ROOT / ".reference-cache"
 PYTHON = CACHE_DIR / "py" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 CPP_INCLUDE_DIRS = CACHE_DIR / "cpp"
@@ -182,11 +191,10 @@ def parse_blocks(text: str) -> list[Block]:
     return blocks
 
 
-def load_pages(directory: Path = GUIDES_DIR) -> list[Page]:
-    return [
-        Page(path, parse_blocks(path.read_text(encoding="utf-8")))
-        for path in sorted(directory.glob("*.md"))
-    ]
+def load_pages(directory: Path = GUIDES_DIR, others: tuple[str, ...] = ()) -> list[Page]:
+    """The guides of a directory, then the other pages (paths relative to the root)."""
+    paths = [*sorted(directory.glob("*.md")), *(ROOT / other for other in others)]
+    return [Page(path, parse_blocks(path.read_text(encoding="utf-8"))) for path in paths]
 
 
 # --- Python --------------------------------------------------------------------------
@@ -449,8 +457,15 @@ def compile_project(page: Page, prefixes: list[Path], source: Path, timeout: int
     return [f"{page.name}: the project (in {source}): {error}"] if error else []
 
 
+def program_name(page: Page) -> str:
+    """The name of the program of a page, unique among the pages: guides/files.md ->
+    files, reference/cpp/index.md -> reference_cpp_index."""
+    name = page.name.removesuffix(".md").removeprefix("guides/")
+    return re.sub(r"\W", "_", name)
+
+
 def compile_page(page: Page, prefixes: list[Path], work: Path, timeout: int) -> list[str]:
-    name = re.sub(r"\W", "_", page.path.stem)
+    name = program_name(page)
     errors = []
     if any(block.runs and block.title == "CMakeLists.txt" for block in page.blocks):
         errors += compile_project(page, prefixes, work / f"{name}_project", timeout)
@@ -567,7 +582,9 @@ def check_links(page: Page, root: Path = ROOT, skip_cpp: bool = False) -> list[s
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("pages", nargs="*", help="guide pages to check (default: all)")
+    parser.add_argument(
+        "pages", nargs="*", help="pages to check: guides by name, other pages by path (default: all)"
+    )
     parser.add_argument("--python", type=Path, default=PYTHON, help="the interpreter of the Python blocks")
     parser.add_argument(
         "--compile",
@@ -591,10 +608,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    pages = load_pages()
+    pages = load_pages(others=REFERENCE_PAGES)
     if args.pages:
-        wanted = {Path(page).stem for page in args.pages}
-        pages = [page for page in pages if page.path.stem in wanted]
+        # A guide by its name (files, guides/files.md), another page by its path
+        wanted = {page.removesuffix(".md") for page in args.pages}
+        pages = [
+            page
+            for page in pages
+            if page.name.removesuffix(".md") in wanted
+            or (page.path.parent == GUIDES_DIR and page.path.stem in wanted)
+        ]
     if not args.skip_python and not args.python.exists():
         print(f"{args.python} is missing: run `npm run reference` first", file=sys.stderr)
         return 2

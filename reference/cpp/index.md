@@ -16,7 +16,9 @@ how to build from the sources instead.
 ## Example
 
 ```cpp
+#include <geode/mesh/common.hpp>
 #include <geode/mesh/core/surface_mesh.hpp>
 
+geode::OpenGeodeMeshLibrary::initialize(); // once, before any other call
 auto mesh = geode::SurfaceMesh3D::create();
 ```

@@ -25,7 +25,10 @@ The `vease` package of a version drives the Vease release of the same version on
 
 ## Example
 
-```python
+These examples drive the Vease app: they need it installed and logged in, so the checks
+of this site do not run them.
+
+```python no-run
 from vease import Vease
 
 with Vease.launch() as vease:  # starts Vease, closes it at the end of the block
@@ -45,7 +48,7 @@ To keep one Vease open across scripts, start it once from a terminal, then conne
 python -m vease start  # then: python -m vease status, python -m vease stop
 ```
 
-```python
+```python no-run
 from vease import Vease
 
 vease = Vease.connect()  # the running Vease, left open on close()

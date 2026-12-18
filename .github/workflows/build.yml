@@ -84,8 +84,9 @@ jobs:
           else
             npm run reference
           fi
-      # Runs the Python code of the guides with the documented wheels, and checks their
-      # C++ names and their links against the reference just generated
+      # Runs the Python code of the guides and of the landing pages of the reference with
+      # the documented wheels, and checks their C++ names and their links against the
+      # reference just generated
       - name: Check the code of the guides
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -108,8 +109,9 @@ jobs:
           path: .vitepress/dist
           retention-days: 7
 
-  # Compiles and runs the C++ code of the guides against the released archives of the
-  # open-source modules, in the image these archives are built in
+  # Compiles and runs the C++ code of the guides and of the landing pages of the
+  # reference against the released archives of the open-source modules, in the image
+  # these archives are built in
   guides-cpp:
     runs-on: ubuntu-24.04
     container: ghcr.io/geode-solutions/ubuntu:master
