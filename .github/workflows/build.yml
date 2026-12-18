@@ -116,6 +116,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # This job does not wait for the build job: it resolves the versions on its own,
+      # from the same Versions files, into its own .reference-cache/versions.lock.json
       - name: Resolve the versions
         run: uv run --project scripts/reference scripts/reference/versions.py
       - name: Download the C++ packages
@@ -134,9 +136,10 @@ jobs:
       # Each prefix is the folder of an extracted archive holding its lib/cmake
       - name: Compile and run the C++ code of the guides
         run: |
-          prefixes=$(find "$RUNNER_TEMP/packages" -maxdepth 4 -type d -path '*/lib*/cmake' | xargs -n1 dirname | xargs -n1 dirname | sort -u)
-          echo "$prefixes"
-          uv run --project scripts/reference scripts/guides/check_guides.py --skip-python --skip-reference --compile $prefixes
+          mapfile -t prefixes < <(find "$RUNNER_TEMP/packages" -maxdepth 4 -type d -path '*/lib*/cmake' -printf '%h\n' | sed 's|/[^/]*$||' | sort -u)
+          [ ${#prefixes[@]} -gt 0 ] || { echo "::error::no lib*/cmake folder in the archives"; exit 1; }
+          printf '%s\n' "${prefixes[@]}"
+          uv run --project scripts/reference scripts/guides/check_guides.py --skip-python --skip-reference --compile "${prefixes[@]}"
 
   # Deploys the built site: the only job with the Netlify secrets, and it runs nothing
   # but the pinned Netlify CLI. Pull requests from forks get no secrets: no deploy.
