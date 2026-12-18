@@ -295,11 +295,13 @@ builder keeps the mesh and its attributes consistent.
 
 ## Custom value types
 
-In C++, an attribute may store values of your own type. To read them as generic values
-(`generic_value`, used by viewers and file writers), specialize
-`GenericAttributeConversion` for the type. To save the attribute with the mesh, the type
-also needs a `serialize` function for [Bitsery](https://github.com/fraillt/bitsery), the
-serialization library of OpenGeode.
+In C++, an attribute may store values of your own type. The type needs `==` and `!=`.
+To read its values as generic values (`generic_value`, used by viewers and file writers),
+specialize `GenericAttributeConversion` for it. To save the attribute with the mesh in
+the native format, the type needs a `serialize` function for
+[Bitsery](https://github.com/fraillt/bitsery), the serialization library of OpenGeode,
+and its attributes must be registered (see below): without it, saving the mesh throws an
+exception.
 
 ```cpp [C++]
 namespace mine
@@ -313,6 +315,12 @@ namespace mine
         bool operator!=( const Facies& other ) const
         {
             return !( *this == other );
+        }
+        template < typename Archive >
+        void serialize( Archive& archive )
+        {
+            archive.value4b( code );
+            archive.value8b( quality );
         }
         int code{ 0 };
         double quality{ 0 };
@@ -358,6 +366,40 @@ polygon_manager
     .find_attribute< geode::VariableAttribute, mine::Facies >( facies_id )
     ->set_value( 0, mine::Facies{ 3, 0.8 } );
 // polygon_manager.find_generic_attribute( facies_id )->generic_value( 0 ): 3
+```
+
+The native files store each attribute with the name of its class. Register the
+attributes of the type under a name, once, before saving or loading: give
+`BitseryExtensions::register_functions` a function for the writer and one for the reader,
+each calling `register_attribute_type` (from `geode/basic/bitsery_attribute.hpp`). A
+library does it in its initialization, as the mesh library of OpenGeode does for its own
+types:
+
+```cpp [C++]
+#include <geode/basic/bitsery_archive.hpp>
+#include <geode/basic/bitsery_attribute.hpp>
+#include <geode/basic/input.hpp>
+#include <geode/mesh/io/triangulated_surface_input.hpp>
+#include <geode/mesh/io/triangulated_surface_output.hpp>
+
+geode::BitseryExtensions::register_functions(
+    []( geode::PContext& context ) {
+        geode::register_attribute_type< mine::Facies, geode::Serializer >(
+            context, "Facies" );
+    },
+    []( geode::PContext& context ) {
+        geode::register_attribute_type< mine::Facies, geode::Deserializer >(
+            context, "Facies" );
+    } );
+
+geode::save_triangulated_surface( *surface, "facies.og_tsf3d" );
+const auto reloaded = geode::load_one(
+    geode::load_triangulated_surface< 3 >( "facies.og_tsf3d" ), "facies.og_tsf3d" );
+const auto reloaded_facies =
+    reloaded->polygon_attribute_manager()
+        .find_attribute< geode::VariableAttribute, mine::Facies >( facies_id )
+        ->value( 0 );
+// reloaded_facies.code: 3, reloaded_facies.quality: 0.8
 ```
 
 In Python, the value types are the ones listed above.
