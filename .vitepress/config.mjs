@@ -3,7 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 import { pagefindPlugin } from "vitepress-plugin-pagefind";
+import { writeAgentFiles } from "./agents.mjs";
 import { phosphorIconsPlugin, phosphorSvg } from "./phosphor.mjs";
+
+const hostname = "https://docs.geode-solutions.com";
 
 const referenceDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../reference");
 
@@ -47,6 +50,17 @@ function referenceSidebar(section) {
 export default defineConfig({
   // The README documents the repository, not the site
   srcExclude: ["README.md"],
+  // sitemap.xml, which public/robots.txt points to
+  sitemap: { hostname },
+  // For AI agents and other programs: the Markdown source of each page, llms.txt,
+  // llms/<package>.txt and symbols.json (see agents.mjs). vitepress-plugin-pagefind runs
+  // this hook, then indexes the built site.
+  buildEnd: (siteConfig) => writeAgentFiles(siteConfig),
+  // Each page points to its Markdown source
+  transformHead: ({ pageData }) =>
+    pageData.relativePath && !pageData.isNotFound
+      ? [["link", { rel: "alternate", type: "text/markdown", href: `/${pageData.relativePath}` }]]
+      : [],
   vite: {
     // Pagefind indexes the built site at the end of `vitepress build`, so there is no
     // separate indexing script. The language label of code blocks is not indexed.
@@ -61,7 +75,9 @@ export default defineConfig({
     ["link", { rel: "apple-touch-icon", href: "/apple-touch-icon.png" }],
   ],
   title: "Geode-solutions",
-  description: "Documentation",
+  description:
+    "Documentation of the Geode-solutions geomodeling software: OpenGeode and the Geode modules " +
+    "(C++ and Python), and the Vease app.",
   // The page hash map and the site data (the whole reference sidebar) go to one cacheable
   // chunk instead of being inlined in the HTML of each of the thousands of pages.
   metaChunk: true,

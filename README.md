@@ -31,7 +31,11 @@ npm run docs:dev
 - Each generator also runs alone: `npm run reference:python`, `reference:vease`,
   `reference:cpp`, then `reference:crosslink`.
 
-`npm run docs:build` builds the site into `.vitepress/dist` and indexes it for search.
+`npm run docs:build` builds the site into `.vitepress/dist` and indexes it for search. For
+AI agents and other programs, it also writes `sitemap.xml`, the Markdown source of each
+page next to its HTML (`<page>.md`), `llms.txt`, `llms/<package>.txt` and `symbols.json`
+(see [`.vitepress/agents.mjs`](.vitepress/agents.mjs)); without the generated reference,
+these list the hand-written pages only.
 
 ## Deployment
 
