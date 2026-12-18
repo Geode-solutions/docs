@@ -1,142 +1,189 @@
 /**
- * Customize default theme styling by overriding CSS variables:
+ * Geode-solutions brand, from @geode/style.
+ *
+ * Maps the VitePress variables to the package's:
  * https://github.com/vuejs/vitepress/blob/main/src/client/theme-default/styles/vars.css
- */
-
-/**
- * Colors
  *
- * Each colors have exact same color scale system with 3 levels of solid
- * colors with different brightness, and 1 soft color.
- * 
- * - `XXX-1`: The most solid color used mainly for colored text. It must
- *   satisfy the contrast ratio against when used on top of `XXX-soft`.
+ * Light under `:root` from `--geode-*`, dark under `.dark` from `--geode-dark-*`.
+ * The package has no tints of its roles: the hover and soft variants are derived
+ * with color-mix(). A hover variant mixes the role towards the text colour, so it
+ * reads at least as well as the role itself.
  *
- * - `XXX-2`: The color used mainly for hover state of the button.
- *
- * - `XXX-3`: The color for solid background, such as bg color of the button.
- *   It must satisfy the contrast ratio with pure white (#ffffff) text on
- *   top of it.
- *
- * - `XXX-soft`: The color used for subtle background such as custom container
- *   or badges. It must satisfy the contrast ratio when putting `XXX-1` colors
- *   on top of it.
- *
- *   The soft color must be semi transparent alpha channel. This is crucial
- *   because it allows adding multiple "soft" colors on top of each other
- *   to create a accent, such as when having inline code block inside
- *   custom containers.
- *
- * - `default`: The color used purely for subtle indication without any
- *   special meanings attched to it such as bg color for menu hover state.
- *
- * - `brand`: Used for primary brand colors, such as link text, button with
- *   brand theme, etc.
- *
- * - `tip`: Used to indicate useful information. The default theme uses the
- *   brand color for this by default.
- *
- * - `warning`: Used to indicate warning to the users. Used in custom
- *   container, badges, etc.
- *
- * - `danger`: Used to show error, or dangerous message to the users. Used
- *   in custom container, badges, etc.
- * -------------------------------------------------------------------------- */
-
- :root {
-  --vp-c-default-1: var(--vp-c-gray-1);
-  --vp-c-default-2: var(--vp-c-gray-2);
-  --vp-c-default-3: var(--vp-c-gray-3);
-  --vp-c-default-soft: var(--vp-c-gray-soft);
-
-  --vp-c-brand-1: rgb(var(--v-theme-primary));
-  --vp-c-brand-2: rgb(var(--v-theme-secondary));
-  --vp-c-brand-3: rgb(var(--v-theme-primary));
-  --vp-c-brand-soft: rgb(var(--v-theme-secondary));
-
-  --vp-c-tip-1: var(--vp-c-brand-1);
-  --vp-c-tip-2: var(--vp-c-brand-2);
-  --vp-c-tip-3: var(--vp-c-brand-3);
-  --vp-c-tip-soft: var(--vp-c-brand-soft);
-
-  --vp-c-warning-1: var(--vp-c-yellow-1);
-  --vp-c-warning-2: var(--vp-c-yellow-2);
-  --vp-c-warning-3: var(--vp-c-yellow-3);
-  --vp-c-warning-soft: var(--vp-c-yellow-soft);
-
-  --vp-c-danger-1: var(--vp-c-red-1);
-  --vp-c-danger-2: var(--vp-c-red-2);
-  --vp-c-danger-3: var(--vp-c-red-3);
-  --vp-c-danger-soft: var(--vp-c-red-soft);
-}
-
-/**
- * Component: Button
+ * In light mode, the accent, error and success roles fall below WCAG AA as text on
+ * their soft background: their `-1` and `-2` text variants are darker tints, mixed
+ * towards `on-accent` or `on-background`.
  * -------------------------------------------------------------------------- */
 
 :root {
-  --vp-button-brand-border: transparent;
-  --vp-button-brand-text: var(--vp-c-white);
-  --vp-button-brand-bg: var(--vp-c-brand-3);
-  --vp-button-brand-hover-border: transparent;
-  --vp-button-brand-hover-text: var(--vp-c-white);
-  --vp-button-brand-hover-bg: var(--vp-c-brand-2);
-  --vp-button-brand-active-border: transparent;
-  --vp-button-brand-active-text: var(--vp-c-white);
-  --vp-button-brand-active-bg: var(--vp-c-brand-1);
+  --vp-c-brand-1: var(--geode-primary);
+  --vp-c-brand-2: color-mix(in srgb, var(--geode-primary) 75%, var(--geode-on-background));
+  --vp-c-brand-3: color-mix(in srgb, var(--geode-primary) 85%, var(--geode-background));
+  --vp-c-brand-soft: color-mix(in srgb, var(--geode-primary) 14%, transparent);
+
+  --vp-c-bg: var(--geode-background);
+  --vp-c-bg-soft: var(--geode-surface);
+  --vp-c-bg-alt: var(--geode-surface-light);
+  --vp-c-bg-elv: var(--geode-surface-bright);
+
+  --vp-c-text-1: color-mix(
+    in srgb,
+    var(--geode-on-background) calc(var(--geode-high-emphasis-opacity) * 100%),
+    transparent
+  );
+  --vp-c-text-2: color-mix(
+    in srgb,
+    var(--geode-on-background) calc(var(--geode-medium-emphasis-opacity) * 100%),
+    transparent
+  );
+
+  --vp-c-divider: color-mix(
+    in srgb,
+    var(--geode-border-color) calc(var(--geode-border-opacity) * 100%),
+    transparent
+  );
+  --vp-c-border: var(--vp-c-divider);
+  --vp-c-gutter: var(--vp-c-divider);
+
+  --vp-c-tip-1: color-mix(in srgb, var(--geode-accent) 30%, var(--geode-on-accent));
+  --vp-c-tip-2: color-mix(in srgb, var(--geode-accent) 20%, var(--geode-on-accent));
+  --vp-c-tip-3: var(--geode-accent);
+  --vp-c-tip-soft: color-mix(in srgb, var(--geode-accent) 14%, transparent);
+
+  --vp-c-danger-1: color-mix(in srgb, var(--geode-error) 70%, var(--geode-on-background));
+  --vp-c-danger-2: color-mix(in srgb, var(--geode-error) 55%, var(--geode-on-background));
+  --vp-c-danger-3: var(--geode-error);
+  --vp-c-danger-soft: color-mix(in srgb, var(--geode-error) 14%, transparent);
+
+  --vp-c-success-1: color-mix(in srgb, var(--geode-success) 60%, var(--geode-on-background));
+  --vp-c-success-2: color-mix(in srgb, var(--geode-success) 45%, var(--geode-on-background));
+  --vp-c-success-3: var(--geode-success);
+  --vp-c-success-soft: color-mix(in srgb, var(--geode-success) 14%, transparent);
+
+  --vp-button-brand-bg: var(--geode-accent);
+  --vp-button-brand-text: var(--geode-on-accent);
+  --vp-button-brand-hover-bg: color-mix(in srgb, var(--geode-accent) 88%, var(--geode-on-accent));
+  --vp-button-brand-hover-text: var(--geode-on-accent);
+  --vp-button-brand-active-bg: color-mix(in srgb, var(--geode-accent) 80%, var(--geode-on-accent));
+  --vp-button-brand-active-text: var(--geode-on-accent);
+
+  /* The lightest surface, not bg-alt: the code tokens need it for contrast */
+  --vp-code-block-bg: var(--geode-surface-bright);
+}
+
+.dark {
+  --vp-c-brand-1: var(--geode-dark-primary);
+  --vp-c-brand-2: color-mix(in srgb, var(--geode-dark-primary) 75%, var(--geode-dark-on-background));
+  --vp-c-brand-3: color-mix(in srgb, var(--geode-dark-primary) 85%, var(--geode-dark-background));
+  --vp-c-brand-soft: color-mix(in srgb, var(--geode-dark-primary) 14%, transparent);
+
+  --vp-c-bg: var(--geode-dark-background);
+  --vp-c-bg-soft: var(--geode-dark-surface);
+  --vp-c-bg-alt: var(--geode-dark-surface-light);
+  --vp-c-bg-elv: var(--geode-dark-surface-bright);
+
+  --vp-c-text-1: color-mix(
+    in srgb,
+    var(--geode-dark-on-background) calc(var(--geode-dark-high-emphasis-opacity) * 100%),
+    transparent
+  );
+  --vp-c-text-2: color-mix(
+    in srgb,
+    var(--geode-dark-on-background) calc(var(--geode-dark-medium-emphasis-opacity) * 100%),
+    transparent
+  );
+
+  --vp-c-divider: color-mix(
+    in srgb,
+    var(--geode-dark-border-color) calc(var(--geode-dark-border-opacity) * 100%),
+    transparent
+  );
+  --vp-c-border: var(--vp-c-divider);
+  --vp-c-gutter: var(--vp-c-divider);
+
+  --vp-c-tip-1: var(--geode-dark-accent);
+  --vp-c-tip-2: color-mix(in srgb, var(--geode-dark-accent) 75%, var(--geode-dark-on-background));
+  --vp-c-tip-3: var(--geode-dark-accent);
+  --vp-c-tip-soft: color-mix(in srgb, var(--geode-dark-accent) 14%, transparent);
+
+  --vp-c-danger-1: var(--geode-dark-error);
+  --vp-c-danger-2: color-mix(in srgb, var(--geode-dark-error) 75%, var(--geode-dark-on-background));
+  --vp-c-danger-3: var(--geode-dark-error);
+  --vp-c-danger-soft: color-mix(in srgb, var(--geode-dark-error) 14%, transparent);
+
+  --vp-c-success-1: var(--geode-dark-success);
+  --vp-c-success-2: color-mix(in srgb, var(--geode-dark-success) 75%, var(--geode-dark-on-background));
+  --vp-c-success-3: var(--geode-dark-success);
+  --vp-c-success-soft: color-mix(in srgb, var(--geode-dark-success) 14%, transparent);
+
+  --vp-button-brand-bg: var(--geode-dark-accent);
+  --vp-button-brand-text: var(--geode-dark-on-accent);
+  --vp-button-brand-hover-bg: color-mix(in srgb, var(--geode-dark-accent) 88%, var(--geode-dark-on-accent));
+  --vp-button-brand-hover-text: var(--geode-dark-on-accent);
+  --vp-button-brand-active-bg: color-mix(in srgb, var(--geode-dark-accent) 80%, var(--geode-dark-on-accent));
+  --vp-button-brand-active-text: var(--geode-dark-on-accent);
+
+  /* bg-alt, as in VitePress: a brighter surface would drop text-2 below WCAG AA */
+  --vp-code-block-bg: var(--geode-dark-surface-light);
 }
 
 /**
- * Component: Home
+ * Fonts: Onest for text, Urbanist for headings
  * -------------------------------------------------------------------------- */
- 
- :root {
-  scroll-behavior:smooth;
-  --vp-home-hero-name-color: transparent;
-  --vp-home-hero-name-background: -webkit-linear-gradient(
-    120deg,
-    rgb(var(--v-theme-secondary)) 10%,
-    rgb(var(--v-theme-primary))
-  );
 
-  --vp-home-hero-image-background-image: linear-gradient(
-    -45deg,
-    #bd34fe 50%,
-    #47caff 50%
-  );
-  --vp-home-hero-image-filter: blur(40px);
+:root {
+  --vp-font-family-base: var(--geode-font-body);
+  --vp-nav-logo-height: 28px;
+  scroll-behavior: smooth;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.VPNavBarTitle .title,
+.VPHero .heading {
+  font-family: var(--geode-font-heading);
+}
+
+/**
+ * Corners: 6 px on controls, 12 px on containers, as in Vease.
+ * Vue scoped styles add a [data-v-*] attribute to their selectors: the `:root`
+ * prefix keeps these rules ahead of them.
+ * -------------------------------------------------------------------------- */
+
+:root .VPButton.medium,
+:root .VPButton.big,
+.DocSearch-Button {
+  border-radius: var(--geode-radius-control);
+}
+
+.custom-block,
+:root .VPFeature,
+:root .pager-link {
+  border-radius: var(--geode-radius-container);
 }
 
 @media (min-width: 640px) {
-  :root {
-    --vp-home-hero-image-filter: blur(56px);
+  .vp-doc div[class*='language-'],
+  .vp-block {
+    border-radius: var(--geode-radius-container);
+  }
+
+  .vp-code-group .tabs {
+    border-radius: var(--geode-radius-container) var(--geode-radius-container) 0 0;
   }
 }
 
-@media (min-width: 960px) {
-  :root {
-    --vp-home-hero-image-filter: blur(72px);
-  }
+.vp-doc .custom-block div[class*='language-'] {
+  border-radius: var(--geode-radius-control);
+}
+
+.vp-doc .custom-block .vp-code-group .tabs {
+  border-radius: var(--geode-radius-control) var(--geode-radius-control) 0 0;
 }
 
 /**
- * Component: Custom Block
+ * Layout
  * -------------------------------------------------------------------------- */
-
-:root {
-  --vp-custom-block-tip-border: transparent;
-  --vp-custom-block-tip-text: var(--vp-c-text-1);
-  --vp-custom-block-tip-bg: var(--vp-c-brand-soft);
-  --vp-custom-block-tip-code-bg: var(--vp-c-brand-soft);
-}
-
-/**
- * Component: Algolia
- * -------------------------------------------------------------------------- */
-
-.DocSearch {
-  --docsearch-primary-color: var(--vp-c-brand-1) !important;
-}
 
 .vp-doc p {
   margin: 8px 0;

@@ -1,3 +1,9 @@
 .vitepress/cache/*
 .vitepress/dist/*
 node_modules/*
+# Brand assets copied from @geode/style by scripts/copy-brand-assets.mjs
+public/logo-light.svg
+public/logo-dark.svg
+public/favicon.svg
+public/favicon.ico
+public/apple-touch-icon.png
