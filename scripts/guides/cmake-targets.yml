@@ -1,0 +1,28 @@
+# The CMake package, imported target and library to initialize of the headers of each
+# folder of the open-source C++ packages: geode/<headers>/...
+#
+# The one source of this table: scripts/cmake-targets-table.mjs writes it into the page
+# guides/cpp-project.md (through the git-ignored guides/_partials/cmake-targets.md), and
+# scripts/guides/check_guides.py links the targets of the code of the guides with it.
+# check_guides.py also checks it: with the reference, each library is a class of the C++
+# index and each geode/<headers>/ folder holds documented headers; with --compile, each
+# package of the table installed under the prefixes has exactly the imported targets the
+# table lists for it (the add_library(... IMPORTED) of its <package>_*_target.cmake).
+
+targets:
+  - { headers: basic, package: OpenGeode, target: OpenGeode::basic, library: geode::OpenGeodeBasicLibrary }
+  - { headers: geometry, package: OpenGeode, target: OpenGeode::geometry, library: geode::OpenGeodeGeometryLibrary }
+  - { headers: mesh, package: OpenGeode, target: OpenGeode::mesh, library: geode::OpenGeodeMeshLibrary }
+  - { headers: model, package: OpenGeode, target: OpenGeode::model, library: geode::OpenGeodeModelLibrary }
+  - { headers: image, package: OpenGeode, target: OpenGeode::image, library: geode::OpenGeodeImageLibrary }
+  - { headers: io/mesh, package: OpenGeode-IO, target: OpenGeode-IO::mesh, library: geode::OpenGeodeIOMeshLibrary }
+  - { headers: io/model, package: OpenGeode-IO, target: OpenGeode-IO::model, library: geode::OpenGeodeIOModelLibrary }
+  - { headers: io/image, package: OpenGeode-IO, target: OpenGeode-IO::image, library: geode::OpenGeodeIOImageLibrary }
+  - { headers: io/time_series, package: OpenGeode-IO, target: OpenGeode-IO::time_series, library: geode::OpenGeodeIOTimeSeriesLibrary }
+  - { headers: geosciences/explicit, package: OpenGeode-Geosciences, target: OpenGeode-Geosciences::explicit, library: geode::OpenGeodeGeosciencesExplicitLibrary }
+  - { headers: geosciences/implicit, package: OpenGeode-Geosciences, target: OpenGeode-Geosciences::implicit, library: geode::OpenGeodeGeosciencesImplicitLibrary }
+  - { headers: geosciences/simulation, package: OpenGeode-Geosciences, target: OpenGeode-Geosciences::simulation, library: geode::OpenGeodeGeosciencesSimulationLibrary }
+  - { headers: geosciences_io/mesh, package: OpenGeode-GeosciencesIO, target: OpenGeode-GeosciencesIO::mesh, library: geode::OpenGeodeGeosciencesIOMeshLibrary }
+  - { headers: geosciences_io/model, package: OpenGeode-GeosciencesIO, target: OpenGeode-GeosciencesIO::model, library: geode::OpenGeodeGeosciencesIOModelLibrary }
+  - { headers: inspector/inspection, package: OpenGeode-Inspector, target: OpenGeode-Inspector::inspection, library: geode::OpenGeodeInspectorInspectionLibrary }
+  - { headers: inspector/validity, package: OpenGeode-Inspector, target: OpenGeode-Inspector::validity, library: geode::OpenGeodeInspectorValidityLibrary }

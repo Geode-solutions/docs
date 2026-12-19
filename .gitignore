@@ -1,3 +1,29 @@
 .vitepress/cache/*
 .vitepress/dist/*
 node_modules/*
+# Brand assets copied from @geode/style by scripts/copy-brand-assets.mjs
+public/logo-light.svg
+public/logo-dark.svg
+public/favicon.svg
+public/favicon.ico
+public/apple-touch-icon.png
+# Generated reference pages: only the section landing pages are committed
+/reference/cpp/*
+!/reference/cpp/index.md
+/reference/python/*
+!/reference/python/index.md
+/reference/vease/*
+!/reference/vease/index.md
+/.reference-cache/
+# Included in pages: the install table, generated from scripts/reference/modules.yml by
+# scripts/install-table.mjs, and the format tables, copied by scripts/formats-table.mjs
+/reference/_partials/
+# Included in guides/cpp-project.md: the CMake table, generated from
+# scripts/guides/cmake-targets.yml by scripts/cmake-targets-table.mjs
+/guides/_partials/
+# Headers of the commercial C++ packages: never in .reference-cache, which CI caches
+/.reference-commercial/
+# Python environment and caches of the reference generators
+/scripts/reference/.venv/
+__pycache__/
+.pytest_cache/

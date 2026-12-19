@@ -1,0 +1,62 @@
+# The documented packages, by their public package name (PyPI).
+#
+# Each entry:
+#   name:          the package name, as in the `python` field of the Versions files
+#   import:        the import name of the package (the top_level.txt of its wheel)
+#   title:         the title shown in the sidebar and on the page
+#   section:       a key of `sections` below
+#   version_repo:  (optional) take the version of this entry of versions_web.json, for a
+#                  package the Versions files do not list by its package name
+#   extra_modules: (optional) modules documented on the package page next to its exports:
+#                  the classes the package hands out without exporting them
+#
+# Adding a package is one entry here: it also adds its row to the install table of
+# reference/index.md (scripts/install-table.mjs). Names missing from the Versions files are skipped.
+#
+# The reference build warns (a GitHub annotation in CI, never a failure) about every
+# package the Versions files release (their `python` field) that is neither a module here
+# nor in `ignored`. `ignored` lists the released packages that are on purpose not
+# documented: only public package names (PyPI), never a repository name.
+
+sections:
+  open-source: Open source
+  commercial: Commercial
+  vease: Vease
+
+modules:
+  - { name: opengeode-core, import: opengeode, title: OpenGeode, section: open-source }
+  - { name: opengeode-io, import: opengeode_io, title: OpenGeode-IO, section: open-source }
+  - { name: opengeode-geosciences, import: opengeode_geosciences, title: OpenGeode-Geosciences, section: open-source }
+  - { name: opengeode-geosciencesio, import: opengeode_geosciencesio, title: OpenGeode-GeosciencesIO, section: open-source }
+  - { name: opengeode-inspector, import: opengeode_inspector, title: OpenGeode-Inspector, section: open-source }
+  - { name: opengeode-inspector_geosciences, import: opengeode_inspector_geosciences, title: OpenGeode-Inspector Geosciences, section: open-source }
+  - { name: opengeode-stochastic, import: opengeode_stochastic, title: OpenGeode-Stochastic, section: open-source }
+  - { name: geode-common, import: geode_common, title: Geode-Common, section: commercial }
+  - { name: geode-conversion, import: geode_conversion, title: Geode-Conversion, section: commercial }
+  - { name: geode-background, import: geode_background, title: Geode-Background, section: commercial }
+  - { name: geode-simplex, import: geode_simplex, title: Geode-Simplex, section: commercial }
+  - { name: geode-hybrid, import: geode_hybrid, title: Geode-Hybrid, section: commercial }
+  - { name: geode-hybrid_geosciences, import: geode_hybrid_geosciences, title: Geode-Hybrid Geosciences, section: commercial }
+  - { name: geode-viewables, import: geode_viewables, title: Geode-Viewables, section: commercial }
+  - { name: geode-explicit, import: geode_explicit, title: Geode-Explicit, section: commercial }
+  - { name: geode-explicit_geosciences, import: geode_explicit_geosciences, title: Geode-Explicit Geosciences, section: commercial }
+  - { name: geode-implicit, import: geode_implicit, title: Geode-Implicit, section: commercial }
+  - name: vease
+    import: vease
+    title: Vease
+    section: vease
+    version_repo: Vease
+    extra_modules: [vease.resources] # vease.data is a DataResource...
+
+# Released, public on PyPI, and not documented: the back ends of the web applications, and
+# the brand assets of the web applications
+ignored:
+  - geode-style
+  - opengeodeweb-back
+  - opengeodeweb-microservice
+  - opengeodeweb-viewer
+  - pegghy-back
+  - pegghy-viewer
+  - vease-back
+  - vease-modeling-back
+  - vease-viewer

@@ -1,0 +1,4 @@
+# Netlify never builds this site: GitHub Actions builds it and deploys it with the
+# Netlify CLI (.github/workflows/build.yml).
+[build]
+ignore = "exit 0"
