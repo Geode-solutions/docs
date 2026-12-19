@@ -82,6 +82,11 @@ jobs:
           restore-keys: |
             reference-${{ runner.os }}-doxygen-${{ env.DOXYGEN_VERSION }}-${{ hashFiles('scripts/reference/*.py', 'scripts/reference/*.in', 'scripts/reference/*.yml', 'scripts/reference/*.toml', 'scripts/reference/uv.lock') }}-
       - run: npm ci
+      # The brand follows Style: every build takes its newest 1.x release, whatever the lock holds
+      - name: Install the newest @geode/style 1.x
+        run: |
+          npm install --no-save @geode/style@^1
+          npm ls @geode/style
       - name: Test the agent files scripts
         run: npm test
       - name: Generate the reference
