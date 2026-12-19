@@ -1,17 +1,7 @@
 // Phosphor icons (https://phosphoricons.com), the icon set of the Geode-solutions brand,
-// in the regular weight. The SVGs come from @phosphor-icons/core: nothing is requested
-// from a third-party site.
-import fs from "node:fs";
-import { createRequire } from "node:module";
-
-const require = createRequire(import.meta.url);
-
-// The SVG of a Phosphor icon, in the regular weight
-export function phosphorSvg(name) {
-  return fs
-    .readFileSync(require.resolve(`@phosphor-icons/core/regular/${name}.svg`), "utf-8")
-    .trim();
-}
+// in the regular weight. The SVGs come from @geode/style, which pins the Phosphor version:
+// nothing is requested from a third-party site.
+import { iconSvg } from "@geode/style/icons";
 
 // The VitePress icons (vpi-*, Lucide icons drawn as CSS masks) and their Phosphor icon
 const VITEPRESS_ICONS = {
@@ -42,7 +32,7 @@ const VITEPRESS_ICONS = {
 export function phosphorIconsCss() {
   return Object.entries(VITEPRESS_ICONS)
     .map(([vitepress, phosphor]) => {
-      const uri = `data:image/svg+xml,${encodeURIComponent(phosphorSvg(phosphor))}`;
+      const uri = `data:image/svg+xml,${encodeURIComponent(iconSvg(phosphor))}`;
       return `:root .vpi-${vitepress} {\n  --icon: url("${uri}");\n}`;
     })
     .join("\n");

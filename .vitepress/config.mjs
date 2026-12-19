@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { iconSvg } from "@geode/style/icons";
 import { defineConfig } from "vitepress";
 import { pagefindPlugin } from "vitepress-plugin-pagefind";
 import { writeAgentFiles } from "./agents.mjs";
-import { phosphorIconsPlugin, phosphorSvg } from "./phosphor.mjs";
+import { phosphorIconsPlugin } from "./phosphor.mjs";
 
 const hostname = "https://docs.geode-solutions.com";
 
@@ -150,22 +151,22 @@ export default defineConfig({
     // Phosphor icons, as everywhere in the brand
     socialLinks: [
       {
-        icon: { svg: phosphorSvg("github-logo") },
+        icon: { svg: iconSvg("github-logo") },
         link: "https://github.com/Geode-solutions",
         ariaLabel: "GitHub",
       },
       {
-        icon: { svg: phosphorSvg("linkedin-logo") },
+        icon: { svg: iconSvg("linkedin-logo") },
         link: "https://www.linkedin.com/company/geode-solutions/",
         ariaLabel: "LinkedIn",
       },
       {
-        icon: { svg: phosphorSvg("slack-logo") },
+        icon: { svg: iconSvg("slack-logo") },
         link: "https://geode-solutions.com/#slack",
         ariaLabel: "Slack",
       },
       {
-        icon: { svg: phosphorSvg("envelope-simple") },
+        icon: { svg: iconSvg("envelope-simple") },
         link: "mailto:contact@geode-solutions.com",
         ariaLabel: "Email",
       },

@@ -17,8 +17,7 @@
     "reference:crosslink": "uv run --project scripts/reference scripts/reference/crosslink.py"
   },
   "devDependencies": {
-    "@geode/style": "^1.0.0",
-    "@phosphor-icons/core": "^2.1.1",
+    "@geode/style": "^1.1.0",
     "pagefind": "^1.6.0",
     "vitepress": "^1.6.4",
     "vitepress-plugin-pagefind": "^0.4.27",
