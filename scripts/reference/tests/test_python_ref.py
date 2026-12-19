@@ -267,6 +267,61 @@ def test_the_classes_of_an_extra_module_link_to_its_section(package, tmp_path):
     assert "Module: [`pkg.res`](/reference/vease/client#pkg.res)" in page.markdown
 
 
+VEASE_SOURCES = {
+    "__init__.py": 'from .client import Vease, VeaseError\n__all__ = ["Vease", "VeaseError"]\n',
+    "client.py": "class Vease:\n    pass\n\nclass VeaseError(RuntimeError):\n    pass\n",
+    "resources/__init__.py": "class Resource:\n    pass\n",
+    "resources/data.py": "from . import Resource\n\nclass DataResource(Resource):\n    pass\n",
+    "resources/style.py": (
+        "from . import Resource\n\n"
+        "class _Node(Resource):\n    pass\n\n"
+        "class MeshStyle(_Node):\n    pass\n\n"
+        "class ImageStyle(_Node):\n    pass\n\n"
+        "class StyleResource(Resource):\n    pass\n"
+    ),
+}
+
+
+def test_the_vease_sidebar_lists_the_exported_classes_then_each_resource_with_its_module(tmp_path):
+    for name, source in VEASE_SOURCES.items():
+        (tmp_path / "vease" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "vease" / name).write_text(source)
+    loader = griffe.GriffeLoader(search_paths=[tmp_path], allow_inspection=False)
+    package = loader.load("vease")
+    loader.resolve_aliases(implicit=True, external=None)
+    vease = Module("vease", "vease", "Vease", "vease", extra_modules=("vease.resources",))
+    symbols = python_ref.collect(loader, package, vease)
+    pages = python_ref.render_package(vease, "4.4.0", package, symbols, tmp_path / "client.md", "/reference/vease/client")
+    link = "/reference/vease/client"
+    assert python_ref.vease_sidebar(vease, pages) == [
+        {
+            "text": "Python client",
+            "link": link,
+            "collapsed": False,
+            "items": [
+                {"text": "Vease", "link": f"{link}/Vease"},
+                {"text": "VeaseError", "link": f"{link}/VeaseError"},
+                {
+                    "text": "Resources",
+                    "collapsed": False,
+                    "items": [
+                        {"text": "DataResource", "link": f"{link}/DataResource"},
+                        {
+                            "text": "StyleResource",
+                            "link": f"{link}/StyleResource",
+                            "collapsed": True,
+                            "items": [
+                                {"text": "ImageStyle", "link": f"{link}/ImageStyle"},
+                                {"text": "MeshStyle", "link": f"{link}/MeshStyle"},
+                            ],
+                        },
+                    ],
+                },
+            ],
+        }
+    ]
+
+
 # --- inherited members ------------------------------------------------------
 
 OTHER_SOURCE = '''

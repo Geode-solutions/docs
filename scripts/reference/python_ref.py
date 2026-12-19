@@ -606,6 +606,48 @@ def sidebar_item(module: Module, pages: list[Page]) -> dict:
     return item
 
 
+# The base class of the vease.<resource> objects (vease.data, vease.style...)
+VEASE_RESOURCE_BASE = "vease.resources.Resource"
+
+
+def vease_sidebar(module: Module, pages: list[Page]) -> list[dict]:
+    """The Vease Python client in the sidebar: the client page, the classes the package
+    exports, then one item per resource, a class deriving from VEASE_RESOURCE_BASE, with
+    the other classes of its module (Plane, MeshStyle...) under it. Built from the class
+    pages, a new resource gets its item without any change here. The few Vease classes
+    keep the sidebar small, unlike the classes of the other packages (see sidebar_item)."""
+    classes = [page for page in pages if page.kind == "class"]
+
+    def item(page: Page) -> dict:
+        return {"text": item_text(page), "link": page.link}
+
+    def module_of(page: Page) -> str:
+        return page.obj.parent.path
+
+    def is_resource(page: Page) -> bool:
+        return any(getattr(base, "canonical_path", str(base)) == VEASE_RESOURCE_BASE for base in page.obj.bases)
+
+    exported = [page for page in classes if page.qualname.rsplit(".", 1)[0] == module.import_name]
+    others = [page for page in classes if page not in exported]
+    resources = [page for page in others if is_resource(page)]
+    resource_items = []
+    for resource in sorted(resources, key=item_text):
+        entry = item(resource)
+        siblings = [page for page in others if page not in resources and module_of(page) == module_of(resource)]
+        if siblings:
+            entry["collapsed"] = True
+            entry["items"] = [item(page) for page in sorted(siblings, key=item_text)]
+        resource_items.append(entry)
+    items = [item(page) for page in sorted(exported, key=item_text)]
+    if resource_items:
+        items.append({"text": "Resources", "collapsed": False, "items": resource_items})
+    return [{"text": "Python client", "link": pages[0].link, "collapsed": False, "items": items}]
+
+
+def item_text(page: Page) -> str:
+    return page.qualname.rsplit(".", 1)[1]
+
+
 def symbol_index(pages_of: dict[str, list[Page]]) -> tuple[dict[str, dict], dict[str, str]]:
     """The index of the symbols of the pages of each package, {qualname: name, kind,
     package, link}, and the links of their definitions, {canonical path: link}. A class
@@ -714,7 +756,8 @@ def main() -> int:
         ],
     )
     if any(module.section == "vease" for module in modules):
-        write_json(VEASE_DIR / "sidebar.json", [{"text": "Python client", "link": "/reference/vease/client"}])
+        vease = next(module for module in modules if module.section == "vease")
+        write_json(VEASE_DIR / "sidebar.json", vease_sidebar(vease, pages_of[vease.name]))
     write_json(INDEX_FILE, dict(sorted(index.items())))
     write_json(INHERITED_FILE, {name: entry for name, entry in sorted(inherited.items()) if name not in index})
     log.info(
