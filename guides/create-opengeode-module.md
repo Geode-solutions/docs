@@ -1,67 +1,232 @@
-# How to create your own OpenGeode module
+---
+title: "Create an OpenGeode module — C++ library with CMake"
+description: "How to create your own C++ module on top of OpenGeode: start from OpenGeode-ModuleTemplate, declare libraries with add_geode_library, declare and initialize the library class, add tests with add_geode_test, build and install."
+---
 
-This page explains how you can create a module that depends on OpenGeode, to develop your own features. The procedure is very simple, and you can quickly get to work with the tools that we provide.
+# Create an OpenGeode module
 
-## What do you need
+A module is a CMake project of C++ libraries built on OpenGeode, as OpenGeode-IO or
+OpenGeode-Geosciences. OpenGeode installs the CMake functions they use:
+`add_geode_library`, `add_geode_test`, and their Python counterparts. This guide shows
+the files of a module with one library, `mylib`, checked against OpenGeode 20.8.0.
 
-The only thing you need is OpenGeode. Make sure OpenGeode is compiled and installed.
+You need what [Use OpenGeode in a C++ project](/guides/cpp-project) lists, and OpenGeode
+installed: an extracted archive, or your own build.
 
-## First step - Create an OpenGeode module architecture
+## Start from the template
 
-The first step is to create your module architecture. We help you by providing a template for module architecture.
+[OpenGeode-ModuleTemplate](https://github.com/Geode-solutions/OpenGeode-ModuleTemplate)
+is a GitHub template repository: click **Use this template** to create your repository,
+then clone it. It holds:
 
-1. Go to our GitHub template repository for OpenGeode modules: [https://github.com/Geode-solutions/OpenGeode-ModuleTemplate](https://github.com/Geode-solutions/OpenGeode-ModuleTemplate).
-2. Click on **Use this template**. It will allow you to create a repository from this template repository. Choose all the options you want, including ownership, repo name, public or private access.
-3. Finalize by clicking on **Create repository from template**.
+- `CMakeLists.txt`: the project, its options and its libraries;
+- `include/` and `src/`: the headers and sources of each library;
+- `tests/`: the C++ tests, run with `ctest`;
+- `bindings/python/`: the Python bindings, built with the `..._WITH_PYTHON` option;
+- `cmake/`: the CMake package configuration installed with the module, and the Doxygen
+  configuration;
+- `.github/workflows/`: the continuous integration of Geode-solutions, to adapt or remove;
+- `.clang-format`, `.clang-tidy`: the code style of OpenGeode.
 
-You have created a repository. You can now clone it and proceed to the second step.
+Rename `MyModule`, `mymodule` and `mylib` everywhere, files and folders included. The
+headers of the template predate OpenGeode 20: write the library declaration as shown in
+[The library class](#the-library-class) below.
 
-## Second step - Replace templated names with your own
+The template puts the files of a library in `include/mylib/` and `src/mylib/`. This guide
+uses the layout of the OpenGeode modules instead, `include/geode/<module>/<library>/`
+and `src/geode/<module>/<library>/`, here `geode/mymodule/mylib`: the headers are then
+included as `<geode/mymodule/mylib/...>`, next to the ones of OpenGeode. Either layout
+works: `FOLDER` gives it to `add_geode_library`.
 
-Take a quick look at your new repository. There are three folders: one for the headers of your libraries, one for the sources, and the last for tests. There are also a few files. If you need information on these files, you can go to the last section "What are these files in the module repository." For now, open CMakeLists.txt in your favorite text editor or IDE.
+## CMakeLists.txt
 
-1. Define the name of your module in place of `MyModule` in `project(MyModule CXX)`.
-2. Change the name of the option `MYMODULE_WITH_TESTS`, or remove this option if you do not want to make tests for your module (which is not a good idea!). Be careful; this option appears twice in the file.
-3. Define the libraries in your module by adding one call to `add_geode_library` per library. Here are the basic parameters (for advanced parameters, see examples in the OpenGeode code):
-   - `NAME` the name of the library
-   - `FOLDER` the folder hierarchy where your files are located from MyModule/include and MyModule/src
-   - `PUBLIC_HEADERS` the list of header files
-   - `SOURCES` the list of source files
-   - `PUBLIC_DEPENDENCIES` the list of CMake target public dependencies; they will be inherited when depending on your library
-   - `PRIVATE_DEPENDENCIES` the list of CMake target private dependencies
+The project finds OpenGeode, then declares each library with `add_geode_library`:
 
-If you want to compile the tests and enable the `MYMODULE_WITH_TESTS` option, you can add tests for each library. Here's an example with `mylib`:
+- `NAME`: the library name; the target is `<project>::<name>`, here
+  `OpenGeode-MyModule::mylib`;
+- `FOLDER`: the folder of its files, under `include/` for the headers and under `src/`
+  for the sources;
+- `PUBLIC_HEADERS` and `SOURCES`: its files, relative to that folder;
+- `PUBLIC_DEPENDENCIES` and `PRIVATE_DEPENDENCIES`: the targets it links, publicly
+  (inherited by the targets linking it) or not.
 
-1. Open tests/CMakeLists.txt and ensure there is the call `add_subdirectory(mylib)`.
-2. Open tests/mylib/CMakeLists.txt and use one call `add_geode_test` per test. Here are the parameters:
-   - `SOURCE` the test file (path relative to tests/mylib)
-   - `DEPENDENCIES` the list of CMake target dependencies
+`add_geode_library` also generates the export header of the library,
+`<folder>/<project>_<name>_export.hpp`, which defines the `..._api` macro of its symbols.
 
-Your CMakeLists.txt is now ready.
+```cmake [CMakeLists.txt]
+cmake_minimum_required(VERSION 3.19)
+project(OpenGeode-MyModule CXX)
 
-## Last step - Configure and build your module
+option(OPENGEODE_MYMODULE_WITH_TESTS "Compile test projects" ON)
 
-As for OpenGeode [configuration and compilation](/guides/compile-opengeode), this step depends on your platform. Follow [this page](/guides/compile-opengeode-module) to learn how to configure and compile your own module.
+find_package(OpenGeode REQUIRED CONFIG)
 
-Follow the same procedure as for OpenGeode but by specifying the `CMAKE_PREFIX_PATH` to the OpenGeode install path. For example:
+add_geode_library(
+    NAME mylib
+    FOLDER "geode/mymodule/mylib"
+    SOURCES
+        "common.cpp"
+        "hello_world.cpp"
+    PUBLIC_HEADERS
+        "common.hpp"
+        "hello_world.hpp"
+    PUBLIC_DEPENDENCIES
+        OpenGeode::mesh
+)
 
-`cmake -DCMAKE_PREFIX_PATH=path/to/OpenGeode/build/opengeode/install ..`
+if(OPENGEODE_MYMODULE_WITH_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+```
 
+## The library class
 
-The last thing to do is to modify headers (.h) and source (.cpp) files by replacing `mylib` with the name you choose for your libraries and `mymodule` with the name of your module.
+Each library declares a library class with `OPENGEODE_LIBRARY( export_api, Project,
+Library )`. The class is `<Project><Library>Library`; its static `initialize()` runs the
+`OPENGEODE_LIBRARY_IMPLEMENTATION` once, where the library initializes the libraries it
+uses and registers its content. The macro also declares the exception class of the
+library, `<Project><Library>Exception`, which derives from a project exception class to
+declare first. As in OpenGeode and its modules, write them in the `geode` namespace:
 
-Don't forget to also do it for the tests directory if you enabled the `MYMODULE_WITH_TESTS` option!
+```cpp [include/geode/mymodule/project.hpp]
+#pragma once
 
-The rest is up to you!
+#include <geode/basic/assert.hpp>
 
-## Additional info - What are these files in the module repository
+namespace geode
+{
+    class MyModuleException : public OpenGeodeException
+    {
+    protected:
+        using OpenGeodeException::OpenGeodeException;
+    };
+} // namespace geode
+```
 
-Template repository contains some files. Here is information on these files:
+```cpp [include/geode/mymodule/mylib/common.hpp]
+#pragma once
 
-- **LICENSE** - In this file, you specify the License of your module.
-- **README.md** - This file is used as an overview of your GitHub project. Add any information you consider necessary.
-- **.clang-format** - Format rules file used by clang. Run it by your own or automate formatting using this file and CI tools.
-- **.gitattributes** - List of attributes on files and folders (e.g., ignored by GitHub for repository languages).
-- **.gitignore** - List of files and folders ignored by Git.
-- **.releaserc** - Configuration file for semantic-release. Have a look at [https://github.com/semantic-release/semantic-release](https://github.com/semantic-release/semantic-release); it's great!
-- **.github/workflows/{CI.yml,CD.yml}** - Configuration files for GitHub Actions ([https://github.com/features/actions](https://github.com/features/actions)) for code formatting, code testing, release generation and upload, ... Be aware that the variables used in these files are configured for `OpenGeode-ModuleTemplate` repository. They have to be modified depending on your project and your needs.
+#include <geode/basic/library.hpp>
+
+#include <geode/mymodule/mylib/opengeode_mymodule_mylib_export.hpp>
+#include <geode/mymodule/project.hpp>
+
+namespace geode
+{
+    OPENGEODE_LIBRARY( opengeode_mymodule_mylib_api, MyModule, MyLib );
+} // namespace geode
+```
+
+```cpp [src/geode/mymodule/mylib/common.cpp]
+#include <geode/mymodule/mylib/common.hpp>
+
+#include <geode/mesh/common.hpp>
+
+namespace geode
+{
+    OPENGEODE_LIBRARY_IMPLEMENTATION( MyModule, MyLib )
+    {
+        OpenGeodeMeshLibrary::initialize();
+        // Register here the content of the library: data structures, file formats...
+    }
+} // namespace geode
+```
+
+## The code of the library
+
+The functions and classes of the library carry its export macro. They may live in your
+own namespace:
+
+```cpp [include/geode/mymodule/mylib/hello_world.hpp]
+#pragma once
+
+#include <geode/mymodule/mylib/common.hpp>
+
+namespace mymodule
+{
+    /// Number of triangles of a new square, triangulated
+    geode::index_t opengeode_mymodule_mylib_api square_triangles();
+} // namespace mymodule
+```
+
+```cpp [src/geode/mymodule/mylib/hello_world.cpp]
+#include <geode/mymodule/mylib/hello_world.hpp>
+
+#include <geode/geometry/point.hpp>
+#include <geode/mesh/builder/triangulated_surface_builder.hpp>
+#include <geode/mesh/core/triangulated_surface.hpp>
+
+namespace mymodule
+{
+    geode::index_t square_triangles()
+    {
+        auto surface = geode::TriangulatedSurface2D::create();
+        auto builder = geode::TriangulatedSurfaceBuilder2D::create( *surface );
+        builder->create_point( geode::Point2D{ { 0., 0. } } );
+        builder->create_point( geode::Point2D{ { 1., 0. } } );
+        builder->create_point( geode::Point2D{ { 1., 1. } } );
+        builder->create_point( geode::Point2D{ { 0., 1. } } );
+        builder->create_triangle( { 0, 1, 2 } );
+        builder->create_triangle( { 0, 2, 3 } );
+        return surface->nb_polygons();
+    }
+} // namespace mymodule
+```
+
+## Tests
+
+`add_geode_test` builds a test executable from a source file and registers it in CTest.
+A test initializes the library, then checks its results: the static `test` function of
+the exception class of the library logs the message and exits with an error when its
+condition is false.
+
+```cmake [tests/CMakeLists.txt]
+add_geode_test(
+    SOURCE "test-hello-world.cpp"
+    DEPENDENCIES
+        OpenGeode-MyModule::mylib
+)
+```
+
+```cpp [tests/test-hello-world.cpp]
+#include <geode/basic/assert.hpp>
+#include <geode/basic/logger.hpp>
+
+#include <geode/mymodule/mylib/hello_world.hpp>
+
+int main()
+{
+    try
+    {
+        geode::MyModuleMyLibLibrary::initialize();
+        geode::MyModuleMyLibException::test(
+            mymodule::square_triangles() == 2, "Wrong number of triangles" );
+        geode::Logger::info( "TEST SUCCESS" );
+        return 0;
+    }
+    catch( ... )
+    {
+        return geode::geode_lippincott();
+    }
+}
+```
+
+## Build, test and install
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="/path/to/OpenGeode"
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+cmake --install build --prefix /path/to/install
+```
+
+A project using the module then finds it like the other packages:
+`find_package(OpenGeode-MyModule REQUIRED CONFIG)` and the target
+`OpenGeode-MyModule::mylib`. The template's `cmake/OpenGeode-MyModuleConfig.cmake.in`
+is that package configuration: list in it the targets of your libraries, and
+`find_dependency` the packages they need.
+
+For Python bindings, see the `bindings/python` folder of the template and the
+`add_geode_python_binding` function, used the same way by OpenGeode and its modules.
