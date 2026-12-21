@@ -253,6 +253,30 @@ def test_symbol_index_links_a_class_to_its_page_and_its_members_to_their_anchor(
     assert links["pkg.SurfaceMesh"] == "/reference/python/pkg/SurfaceMesh"
 
 
+def test_symbol_index_keeps_the_class_that_an_attribute_holds():
+    link = "/reference/vease/client/Vease"
+    entries = [
+        {"qualname": "vease.Vease", "canonical": "vease.Vease", "name": "Vease", "kind": "class"},
+        {
+            "qualname": "vease.Vease.data",
+            "canonical": "vease.Vease.data",
+            "name": "data",
+            "kind": "attribute",
+            "type": "vease.resources.data.DataResource",
+        },
+    ]
+    page = python_ref.Page(Path("Vease.md"), link, "", entries, kind="class", qualname="vease.Vease")
+    index, _ = python_ref.symbol_index({"vease": [page]})
+    assert index["vease.Vease.data"] == {
+        "name": "data",
+        "kind": "attribute",
+        "package": "vease",
+        "link": f"{link}#vease.Vease.data",
+        "type": "vease.resources.data.DataResource",
+    }
+    assert "type" not in index["vease.Vease"]
+
+
 def test_the_classes_of_an_extra_module_link_to_its_section(package, tmp_path):
     griffe_module, symbols = package
     symbols = [*symbols[:1], python_ref.Symbol("pkg.res.SurfaceMesh", "SurfaceMesh", griffe_module["SurfaceMesh"], section="pkg.res")]

@@ -650,9 +650,10 @@ def item_text(page: Page) -> str:
 
 def symbol_index(pages_of: dict[str, list[Page]]) -> tuple[dict[str, dict], dict[str, str]]:
     """The index of the symbols of the pages of each package, {qualname: name, kind,
-    package, link}, and the links of their definitions, {canonical path: link}. A class
-    with a page links to its page, as in the C++ index; the other symbols to their
-    anchor."""
+    package, link}, plus the type of an attribute set to an object of a known class (the
+    path of the class: vease_routes follows them from vease.Vease), and the links of their
+    definitions, {canonical path: link}. A class with a page links to its page, as in the
+    C++ index; the other symbols to their anchor."""
     index, links = {}, {}
     for package, pages in pages_of.items():
         for page in pages:
@@ -667,6 +668,8 @@ def symbol_index(pages_of: dict[str, list[Page]]) -> tuple[dict[str, dict], dict
                     "package": package,
                     "link": link,
                 }
+                if "type" in entry:
+                    index[entry["qualname"]]["type"] = entry["type"]
                 links.setdefault(entry["canonical"], link)
     return index, links
 

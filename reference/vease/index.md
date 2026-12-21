@@ -60,3 +60,36 @@ vease.close()
 The [client reference](/reference/vease/client) lists the classes and functions of the
 client; each class has its own page, with the parameters of its methods and what they
 return, starting with [`Vease`](/reference/vease/client/Vease).
+
+## Drive Vease over HTTP {#drive-vease-over-http}
+
+Any program can call the [HTTP routes](/reference/vease/routes/general) of the controller,
+as the client does. This shell script does what the [Python example](#example) does, with
+`curl` and [`jq`](https://jqlang.org):
+
+```bash
+python -m vease start  # unless a Vease is running already
+VEASE_URL=$(python -m vease status | jq -r .url)
+CONTROLLER="$VEASE_URL/api/controller"
+
+# data/load takes the file as a multipart/form-data field and answers with the loaded
+# data, one per object of the file
+MODEL_ID=$(curl -sS -F file=@model.og_brep "$CONTROLLER/data/load" | jq -r '.response.data[0].id')
+
+# The other routes take a JSON body
+curl -sS -X POST "$CONTROLLER/style/model/surfaces/coloring" \
+  -H "Content-Type: application/json" \
+  -d "{\"ids\": [\"$MODEL_ID\"], \"coloring\": \"random\"}"
+curl -sS -X POST "$CONTROLLER/view/orient" \
+  -H "Content-Type: application/json" \
+  -d '{"orientation": "zplus"}'
+# Vease writes the file itself: the path is absolute
+curl -sS -X POST "$CONTROLLER/export/screenshot" \
+  -H "Content-Type: application/json" \
+  -d "{\"filePath\": \"$PWD/model.png\"}"
+```
+
+Every route answers with JSON, `{"statusCode": 200, "response": ...}`, the result being in
+`response`. A failed request gets an error status, with the reason in the `description` of
+its body. The page of each group of routes starts with a curl example, and each route links
+to the client method that calls it.

@@ -247,6 +247,29 @@ def test_render_attribute_links_the_class_of_a_new_object():
     assert "Type: [`Data`](/reference/vease/client#pkg.Data)" in md
 
 
+def test_render_attribute_types_the_object_that_a_function_returns_and_indexes_it():
+    source = (
+        "class Data:\n    pass\n\n"
+        "def _make(node) -> Data:\n    return Data()\n\n"
+        "class Points:\n"
+        "    def __init__(self, client):\n"
+        "        self.vertex = _make(self)\n"
+        "        self.data = Data(client)\n"
+        "        self.client = client\n"
+    )
+    module = visit(source, "__init__.py")
+    entries = []
+    md = render.render_class(module["Points"], "pkg.Points", entries, level=3)
+    md = render.resolve_links(md, {"pkg.Data": "/reference/vease/client#pkg.Data"})
+    vertex = md[md.index("#### vertex") :]
+    assert vertex.startswith(
+        "#### vertex {#pkg.Points.vertex}\n\n```python\nvertex = _make(self)\n```\n\n"
+        "Type: [`Data`](/reference/vease/client#pkg.Data)"
+    )
+    types = {entry["name"]: entry.get("type") for entry in entries if entry["kind"] == "attribute"}
+    assert types == {"client": None, "data": "pkg.Data", "vertex": "pkg.Data"}
+
+
 def test_underscore_mixin_bases_show_their_members_not_their_names():
     source = (
         "class _Color:\n"

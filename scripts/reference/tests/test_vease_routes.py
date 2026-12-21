@@ -501,6 +501,16 @@ def test_render_route_without_the_upload_field_has_no_multipart_note():
     assert "multipart" not in markdown and "**Parameters**\n\nNone." in markdown
 
 
+def test_render_route_links_its_python_client_method_under_the_request_line():
+    found = Route(("data", "list"), ("GET",), route("api/controller/data/list", methods=["GET"]))
+    method = vease_routes.ClientMethod("vease.data.list", "/reference/vease/client/DataResource#list")
+    markdown = vease_routes.render_route(found, 2, client=method)
+    assert (
+        "GET /api/controller/data/list\n```\n\n"
+        "Python: [`vease.data.list`](/reference/vease/client/DataResource#list)\n\n**Parameters**"
+    ) in markdown
+
+
 def test_render_route_without_parameters_says_so():
     found = Route(("data", "list"), ("GET",), route("api/controller/data/list", methods=["GET"]))
     assert "**Parameters**\n\nNone." in vease_routes.render_route(found, 2)
@@ -518,6 +528,228 @@ def test_render_page_with_sections_puts_routes_one_level_below():
     assert "Routes used only by the Vease browser are not listed." in markdown.split("\n\n")[2]
     flat = vease_routes.render_page("data", groups["data"], "4.4.0")
     assert "## GET /api/controller/data/list {#get-data-list}" in flat
+
+
+def test_render_page_starts_with_a_curl_example_and_links_the_client_methods():
+    delete = route("api/controller/data/delete", properties={"ids": {"type": "array"}}, required=["ids"])
+    controller = {"data": {**CONTROLLER["data"], "delete": delete}}
+    groups = vease_routes.group_routes(vease_routes.collect_routes(controller))
+    methods = {("data", "list"): vease_routes.ClientMethod("vease.data.list", "/client/DataResource#list")}
+    markdown = vease_routes.render_page("data", groups["data"], "4.4.0", client=methods)
+    assert markdown.index("## Example {#example}") < markdown.index("## GET /api/controller/data/list")
+    assert (
+        "## Example {#example}\n\n"
+        "With `VEASE_URL` set to the URL of a running Vease, which `python -m vease status` prints, "
+        "this calls [`POST /api/controller/data/delete`](#post-data-delete) with its required "
+        "parameters; the values in `<…>` are placeholders. "
+        "[Vease](/reference/vease/#drive-vease-over-http) shows the whole flow, from loading a "
+        "file to a screenshot.\n\n"
+        '```bash\ncurl -X POST "$VEASE_URL/api/controller/data/delete" \\\n'
+        '  -H "Content-Type: application/json" \\\n'
+        '  -d \'{"ids": ["<ids>"]}\'\n```'
+    ) in markdown
+    assert "Python: [`vease.data.list`](/client/DataResource#list)" in markdown
+    # Without parameters: no placeholders
+    general = vease_routes.group_routes(vease_routes.collect_routes(CONTROLLER))["general"]
+    markdown = vease_routes.render_page("general", general, "4.4.0")
+    assert "this calls [`GET /api/controller/colormaps`](#get-colormaps). [Vease]" in markdown
+    assert '```bash\ncurl "$VEASE_URL/api/controller/colormaps"\n```' in markdown
+
+
+# --- examples ---------------------------------------------------------------
+
+
+def test_curl_example_of_a_get_route_without_parameters():
+    found = Route(("data", "list"), ("GET",), route("api/controller/data/list", methods=["GET"]))
+    assert vease_routes.curl_example(found) == 'curl "$VEASE_URL/api/controller/data/list"'
+
+
+def test_curl_example_of_a_get_route_sends_its_required_parameters_in_the_query():
+    schema = route(
+        "api/controller/data/details",
+        methods=["GET"],
+        properties={
+            "id": {"title": "DataId", "type": "string"},
+            "viewerId": {"type": "string"},
+            "verbose": {"type": "boolean"},
+        },
+        required=["id", "verbose"],
+    )
+    assert vease_routes.curl_example(Route(("data", "details"), ("GET",), schema)) == (
+        'curl -G "$VEASE_URL/api/controller/data/details" '
+        "--data-urlencode 'id=<DataId>' --data-urlencode verbose=true"
+    )
+
+
+def test_curl_example_of_a_post_route_sends_its_required_parameters_as_json():
+    schema = route(
+        "api/controller/style/mesh/color",
+        properties={
+            "ids": {"type": "array", "items": {"$ref": "#/$defs/DataId"}, "minItems": 1},
+            "name": {"type": "string"},
+            "kind": {"type": "string", "enum": ["it's", "other"]},
+            "opacity": {"type": "number", "minimum": 0.5, "maximum": 1},
+            "size": {"type": "number", "exclusiveMinimum": 0},
+            "count": {"type": "integer", "default": 2},
+            "visible": {"type": "boolean"},
+            "points": {
+                "type": "array",
+                "items": {"type": "array", "items": {"type": "number"}, "minItems": 3},
+                "minItems": 1,
+            },
+            "plane": {
+                "type": "object",
+                "properties": {"axis": {"const": "x"}, "label": {"type": "string"}},
+                "required": ["axis"],
+            },
+            "either": {"oneOf": [{"type": "integer"}, {"type": "string"}]},
+            "viewerId": {"type": "string"},
+        },
+        required=["ids", "name", "kind", "opacity", "size", "count", "visible", "points", "plane", "either"],
+        **{"$defs": {"DataId": {"title": "DataId", "type": "string"}}},
+    )
+    body = (
+        '{"ids": ["<DataId>"], "name": "<name>", "kind": "it\'"\'"\'s", "opacity": 0.5, "size": 1, '
+        '"count": 2, "visible": true, "points": [[0, 0, 0]], "plane": {"axis": "x"}, "either": 0}'
+    )
+    assert vease_routes.curl_example(Route(("style", "mesh", "color"), ("POST",), schema)) == (
+        'curl -X POST "$VEASE_URL/api/controller/style/mesh/color" \\\n'
+        '  -H "Content-Type: application/json" \\\n'
+        f"  -d '{body}'"
+    )
+
+
+def test_curl_example_of_a_post_route_without_required_parameters_sends_an_empty_object():
+    schema = route("api/controller/view/reset", properties={"viewerId": {"type": "string"}})
+    assert vease_routes.curl_example(Route(("view", "reset"), ("POST",), schema)).endswith("-d '{}'")
+
+
+def test_curl_example_of_an_upload_sends_a_multipart_form():
+    schema = route("api/controller/data/load", properties={"file": {"type": "string"}}, required=["file"])
+    assert vease_routes.curl_example(Route(("data", "load"), ("POST",), schema)) == (
+        'curl -F file=@model.og_brep "$VEASE_URL/api/controller/data/load"'
+    )
+
+
+def test_example_route_prefers_an_upload_then_a_get_with_parameters_then_parameters():
+    def make(segments, methods=("POST",), required=(), properties=None):
+        schema = route("api/controller/" + "/".join(segments), methods=methods, required=required)
+        schema["properties"] = properties or {name: {"type": "string"} for name in required}
+        return Route(segments, methods, schema)
+
+    plain = make(("data", "list"), ("GET",))
+    post = make(("data", "delete"), required=["ids"])
+    get = make(("data", "details"), ("GET",), required=["id"])
+    upload = make(("data", "load"), required=["file"])
+    assert vease_routes.example_route({(): [plain, post, get, upload]}) == upload
+    assert vease_routes.example_route({(): [plain, post, get]}) == get
+    assert vease_routes.example_route({(): [plain, post]}) == post
+    assert vease_routes.example_route({(): [plain]}) == plain
+
+
+# --- Python client ----------------------------------------------------------
+
+CLIENT = "/reference/vease/client"
+STYLE = "vease.resources.style"
+
+
+def entry(kind, link, **extra):
+    return {"name": link.rsplit(".", 1)[-1], "kind": kind, "package": "vease", "link": link, **extra}
+
+
+PYTHON_INDEX = {
+    "vease.Vease": entry("class", f"{CLIENT}/Vease"),
+    "vease.Vease.client": entry("attribute", f"{CLIENT}/Vease#vease.Vease.client"),
+    "vease.Vease.close": entry("method", f"{CLIENT}/Vease#vease.Vease.close"),
+    "vease.Vease.data": entry(
+        "attribute", f"{CLIENT}/Vease#vease.Vease.data", type="vease.resources.data.DataResource"
+    ),
+    "vease.Vease.style": entry("attribute", f"{CLIENT}/Vease#vease.Vease.style", type=f"{STYLE}.StyleResource"),
+    "vease.resources.data.DataResource.list": entry(
+        "method", f"{CLIENT}/DataResource#vease.resources.data.DataResource.list"
+    ),
+    # A cycle: never followed twice
+    "vease.resources.data.DataResource.owner": entry("attribute", f"{CLIENT}/DataResource#owner", type="vease.Vease"),
+    f"{STYLE}.StyleResource.model": entry("attribute", f"{CLIENT}/StyleResource#model", type=f"{STYLE}.ModelStyle"),
+    f"{STYLE}.ModelStyle.surfaces": entry(
+        "attribute", f"{CLIENT}/ModelStyle#surfaces", type=f"{STYLE}.ModelSurfacesStyle"
+    ),
+    f"{STYLE}.ModelComponentsStyle.coloring": entry(
+        "method", f"{CLIENT}/ModelComponentsStyle#{STYLE}.ModelComponentsStyle.coloring"
+    ),
+    f"{STYLE}.ModelComponentsStyle.vertex": entry(
+        "attribute", f"{CLIENT}/ModelComponentsStyle#vertex", type=f"{STYLE}.AttributeStyle"
+    ),
+    f"{STYLE}.AttributeStyle.attribute": entry("method", f"{CLIENT}/AttributeStyle#{STYLE}.AttributeStyle.attribute"),
+}
+INHERITED = {
+    f"{STYLE}.ModelSurfacesStyle.coloring": {
+        **PYTHON_INDEX[f"{STYLE}.ModelComponentsStyle.coloring"],
+        "inherited_from": f"{STYLE}.ModelComponentsStyle",
+    },
+    f"{STYLE}.ModelSurfacesStyle.vertex": {
+        **entry("attribute", f"{CLIENT}/ModelComponentsStyle#vertex"),
+        "inherited_from": f"{STYLE}.ModelComponentsStyle",
+    },
+}
+
+
+def test_client_methods_follow_the_typed_attributes_from_vease_and_the_inherited_members():
+    ClientMethod = vease_routes.ClientMethod
+    assert vease_routes.client_methods(PYTHON_INDEX, INHERITED) == {
+        ("close",): ClientMethod("vease.close", f"{CLIENT}/Vease#vease.Vease.close"),
+        ("data", "list"): ClientMethod(
+            "vease.data.list", f"{CLIENT}/DataResource#vease.resources.data.DataResource.list"
+        ),
+        ("style", "model", "surfaces", "coloring"): ClientMethod(
+            "vease.style.model.surfaces.coloring",
+            f"{CLIENT}/ModelComponentsStyle#{STYLE}.ModelComponentsStyle.coloring",
+        ),
+        ("style", "model", "surfaces", "vertex", "attribute"): ClientMethod(
+            "vease.style.model.surfaces.vertex.attribute",
+            f"{CLIENT}/AttributeStyle#{STYLE}.AttributeStyle.attribute",
+        ),
+    }
+
+
+def write_client_pages(root):
+    client = root / "reference" / "vease" / "client"
+    client.mkdir(parents=True)
+    (client / "DataResource.md").write_text(
+        "# DataResource {#vease.resources.data.DataResource}\n\n### list {#vease.resources.data.DataResource.list}\n"
+    )
+    (client / "Vease.md").write_text("# Vease {#vease.Vease}\n")
+    return client
+
+
+def test_load_client_methods_keeps_the_methods_whose_anchor_is_on_a_page(monkeypatch, tmp_path):
+    write_client_pages(tmp_path)
+    index, inherited = tmp_path / "python-index.json", tmp_path / "python-inherited.json"
+    monkeypatch.setattr(vease_routes, "PYTHON_INDEX", index)
+    monkeypatch.setattr(vease_routes, "PYTHON_INHERITED", inherited)
+    assert vease_routes.load_client_methods(tmp_path) == {}
+    index.write_text(json.dumps(PYTHON_INDEX))
+    inherited.write_text(json.dumps(INHERITED))
+    assert vease_routes.load_client_methods(tmp_path) == {
+        ("data", "list"): vease_routes.ClientMethod(
+            "vease.data.list", f"{CLIENT}/DataResource#vease.resources.data.DataResource.list"
+        )
+    }
+
+
+def test_link_client_pages_puts_the_routes_under_their_method_and_is_idempotent(tmp_path):
+    client = write_client_pages(tmp_path)
+    routes = vease_routes.collect_routes(CONTROLLER)
+    link = f"{CLIENT}/DataResource#vease.resources.data.DataResource.list"
+    methods = {("data", "list"): vease_routes.ClientMethod("vease.data.list", link)}
+    vease_routes.link_client_pages(routes, methods, tmp_path)
+    vease_routes.link_client_pages(routes, methods, tmp_path)
+    assert (client / "DataResource.md").read_text() == (
+        "# DataResource {#vease.resources.data.DataResource}\n\n### list {#vease.resources.data.DataResource.list}\n\n"
+        "HTTP: [`GET /api/controller/data/list`](/reference/vease/routes/data#get-data-list) <!-- crosslink -->\n"
+    )
+    vease_routes.link_client_pages(routes, {}, tmp_path)
+    assert "HTTP:" not in (client / "DataResource.md").read_text()
 
 
 def test_sidebar_is_one_group_with_one_item_per_page():
@@ -575,6 +807,7 @@ def test_main_reads_the_schemas_of_vease_schemas_without_caching_them(monkeypatc
     monkeypatch.setattr(vease_routes, "ROOT", tmp_path)
     monkeypatch.setattr(vease_routes, "ROUTES_DIR", routes_dir)
     monkeypatch.setattr(vease_routes, "VEASE_CACHE", tmp_path / "cache")
+    monkeypatch.setattr(vease_routes, "PYTHON_INDEX", tmp_path / "python-index.json")
     monkeypatch.setattr(vease_routes, "vease_version", lambda: "4.4.0")
     monkeypatch.setattr(vease_routes, "fetch_schemas", lambda version: pytest.fail("fetched the release schemas"))
     with caplog.at_level("INFO"):

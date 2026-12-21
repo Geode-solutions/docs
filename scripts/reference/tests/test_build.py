@@ -38,6 +38,8 @@ def site(monkeypatch, tmp_path):
 
     resolved = {"opengeode-core": "1.0.0"}
     modules = [Module("opengeode-core", "opengeode", "OpenGeode", "open-source")]
+    # A VEASE_SCHEMAS of the shell running the tests would regenerate on every run
+    monkeypatch.delenv("VEASE_SCHEMAS", raising=False)
     monkeypatch.setattr(build, "LOCK_FILE", lock)
     monkeypatch.setattr(build, "STAMP_FILE", tmp_path / "reference.stamp.json")
     monkeypatch.setattr(build, "OUTPUTS", outputs)

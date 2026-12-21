@@ -108,7 +108,9 @@ def page_of(link: str, root: Path = ROOT) -> tuple[Path, str | None]:
     return root / f"{path}.md", anchor or None
 
 
-def _exists(link: str, root: Path, cache: dict[Path, str]) -> bool:
+def heading_exists(link: str, root: Path, cache: dict[Path, str]) -> bool:
+    """Whether the page of a site link has the heading of its anchor; cache keeps the
+    pages read."""
     path, anchor = page_of(link, root)
     if path not in cache:
         cache[path] = path.read_text() if path.exists() else ""
@@ -125,18 +127,25 @@ def run(python_index: dict[str, dict], cpp_index: dict[str, dict], root: Path = 
     wanted: dict[Path, dict[str | None, str]] = {}
     linked = [0, 0]
     for qualname, cpps in python_to_cpp.items():
-        cpps = [cpp for cpp in cpps if _exists(cpp_index[cpp]["link"], root, pages)]
-        if cpps and _exists(python_index[qualname]["link"], root, pages):
+        cpps = [cpp for cpp in cpps if heading_exists(cpp_index[cpp]["link"], root, pages)]
+        if cpps and heading_exists(python_index[qualname]["link"], root, pages):
             path, anchor = page_of(python_index[qualname]["link"], root)
             wanted.setdefault(path, {})[anchor] = cpp_line(cpps, cpp_index)
             linked[0] += 1
     for qualname, pythons in cpp_to_python.items():
-        pythons = [name for name in pythons if _exists(python_index[name]["link"], root, pages)]
-        if pythons and _exists(cpp_index[qualname]["link"], root, pages):
+        pythons = [name for name in pythons if heading_exists(python_index[name]["link"], root, pages)]
+        if pythons and heading_exists(cpp_index[qualname]["link"], root, pages):
             path, anchor = page_of(cpp_index[qualname]["link"], root)
             wanted.setdefault(path, {})[anchor] = python_line(pythons, python_index)
             linked[1] += 1
-    files = {path for folder in PAGE_DIRS for path in (root / folder).rglob("*.md")} | set(wanted)
+    write_lines(wanted, [root / folder for folder in PAGE_DIRS])
+    return linked[0], linked[1]
+
+
+def write_lines(wanted: dict[Path, dict[str | None, str]], folders: list[Path]) -> None:
+    """Put the lines of wanted, {page: {anchor: line}}, under their headings, and remove
+    the lines of a previous run from the other pages of folders."""
+    files = {path for folder in folders for path in folder.rglob("*.md")} | set(wanted)
     for path in sorted(files):
         if not path.exists():
             continue
@@ -146,7 +155,6 @@ def run(python_index: dict[str, dict], cpp_index: dict[str, dict], root: Path = 
         updated = insert_lines(text, wanted.get(path, {}))
         if updated != text:
             path.write_text(updated)
-    return linked[0], linked[1]
 
 
 def main() -> int:

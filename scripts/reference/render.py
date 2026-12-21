@@ -380,27 +380,38 @@ def _base_name(expression: object) -> str:
     return str(expression).split("[")[0].rsplit(".", 1)[-1]
 
 
-def _creates_class(value: object, attribute: griffe.Attribute) -> bool:
-    """Whether value is a call to a class (`DataResource(client)`), not to a function."""
-    if not isinstance(value, griffe.ExprCall):
-        return False
-    target = _expression_target(value)
+def _member(expression: object, obj: griffe.Object) -> object | None:
+    """The griffe object a name or a call names, or None when it is unknown."""
+    target = _expression_target(expression)
     if target is None:
-        return False
+        return None
     try:
-        found = attribute.modules_collection.get_member(target)
-        if found.is_alias:
-            found = found.final_target
+        found = obj.modules_collection.get_member(target)
+        return found.final_target if found.is_alias else found
     except Exception:  # noqa: BLE001 - unknown target: no type shown
-        return False
-    return isinstance(found, griffe.Class)
+        return None
+
+
+def held_class(attribute: griffe.Attribute) -> tuple[str, str] | None:
+    """The class of the object an attribute is set to, (path, text), or None: the class
+    it calls (`DataResource(client)`), or the class that the function it calls returns
+    (`_attribute(self, "vertex")`, annotated `-> AttributeStyle`)."""
+    value = attribute.value
+    if not isinstance(value, griffe.ExprCall):
+        return None
+    found = _member(value, attribute)
+    if isinstance(found, griffe.Class):
+        return found.path, clean_annotation(str(value.function))
+    if isinstance(found, griffe.Function) and found.returns is not None:
+        returned = _member(found.returns, found)
+        if isinstance(returned, griffe.Class):
+            return returned.path, clean_annotation(str(found.returns))
+    return None
 
 
 def _type_reference(expression: object) -> str:
     """A type, linked to its page when it is a plain name."""
     target = _expression_target(expression)
-    if isinstance(expression, griffe.ExprCall):
-        expression = expression.function
     text = clean_annotation(str(expression))
     return link_placeholder(target, text) if target else f"`{text}`"
 
@@ -527,13 +538,17 @@ def render_attribute(
         parts.append(types)
     if "property" in attribute.labels:
         parts.append("Writable property." if "writable" in attribute.labels else "Read-only property.")
-    if attribute.annotation is None and _creates_class(attribute.value, attribute):
+    held = held_class(attribute) if attribute.annotation is None else None
+    if held:
         # An instance attribute set to a new object, e.g. `self.data = DataResource(client)`
-        parts.append(f"Type: {_type_reference(attribute.value)}")
+        parts.append(f"Type: {link_placeholder(*held)}")
     docstring = _docstring(attribute)
     if docstring:
         parts.append(docstring)
-    entries.append(_entry(qualname, attribute.path, name, kind))
+    entry = _entry(qualname, attribute.path, name, kind)
+    if held:
+        entry["type"] = held[0]
+    entries.append(entry)
     return "\n\n".join(parts)
 
 
