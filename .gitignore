@@ -14,6 +14,7 @@ public/apple-touch-icon.png
 !/reference/python/index.md
 /reference/vease/*
 !/reference/vease/index.md
+!/reference/vease/agents.md
 /.reference-cache/
 # Included in pages: the install table, generated from scripts/reference/modules.yml by
 # scripts/install-table.mjs, and the format tables, copied by scripts/formats-table.mjs

@@ -1,5 +1,5 @@
 ---
-description: "Vease, the Geode-solutions desktop app to view and style geomodels and meshes, driven from another program: the vease Python client and the HTTP routes of the Vease controller."
+description: "Vease, the Geode-solutions desktop app to view and style geomodels and meshes, driven from another program: the vease Python client, the HTTP routes of the Vease controller and its MCP endpoint for AI agents."
 ---
 
 # Vease
@@ -13,7 +13,9 @@ Its controller lets another program drive it:
 - the [`vease` Python client](/reference/vease/client), which installs, launches and drives
   Vease;
 - the [HTTP routes](/reference/vease/routes/general) of the controller, which the client calls
-  (routes used only by the Vease browser are not listed).
+  (routes used only by the Vease browser are not listed);
+- the [MCP endpoint](/reference/vease/agents), through which AI agents drive Vease with
+  tools.
 
 ## Install
 
