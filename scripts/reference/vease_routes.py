@@ -1,19 +1,26 @@
 """Generate the reference of the Vease controller HTTP routes from the released schemas.
 
     uv run --project scripts/reference scripts/reference/vease_routes.py
+    VEASE_SCHEMAS=path/to/vease_schemas.json npm run reference:vease
 
 1. Read the Vease version from .reference-cache/versions.lock.json (written by
    versions.py, or here when there is no lock yet).
 2. Download vease-<version>.tgz from the v<version> release of Geode-solutions/Vease, and
-   keep its package/vease_schemas.json in .reference-cache/vease/<version>/.
+   keep its package/vease_schemas.json in .reference-cache/vease/<version>/. With the
+   VEASE_SCHEMAS environment variable, read that file instead, not cached, to check the
+   pages of unreleased schemas: the pages still show the pinned version.
 3. Write one page per route group of `api.controller`, reference/vease/routes/<group>.md
    (the routes directly under the controller, such as version and colormaps, go to
-   general.md), and the sidebar fragment reference/vease/routes/sidebar.json.
+   general.md), and the sidebar fragment reference/vease/routes/sidebar.json. The routes
+   used only by the Vease browser, under `internal` (`commands` and `files` in older
+   releases), are left out.
 
-Each route lists its methods, its full path, then its parameters and its response as
-tables, nested objects flattened with dotted names (`camera.zoom`), array items with
-brackets (`slices[].axis`) and `$ref` resolved. The schemas have no descriptions yet: the
-Description column appears once they do.
+Each route lists its methods, its full path, its description, then its parameters and its
+response as tables, with a Description column when the schemas have some. Nested objects
+are flattened with dotted names (`camera.zoom`), array items with brackets
+(`slices[].axis`), map values with `*` (`style.*.size`, the allowed keys in the Values
+column), and `$ref` resolved. A binary response is a file; the upload fields of
+UPLOAD_FIELDS are file fields of a multipart/form-data body.
 """
 
 from __future__ import annotations
@@ -21,13 +28,14 @@ from __future__ import annotations
 import html
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import render
@@ -41,6 +49,16 @@ ROUTES_DIR = ROOT / "reference" / "vease" / "routes"
 ROUTES_LINK = "/reference/vease/routes"
 CONTROLLER_ID = "api/controller/"
 GENERAL = "general"
+# Overrides the release schemas with a local vease_schemas.json
+SCHEMAS_ENV = "VEASE_SCHEMAS"
+# First segments of the routes used only by the Vease browser: `internal`, and `commands`
+# and `files` at the top level in older releases
+INTERNAL_GROUPS = ("internal", "commands", "files")
+# Route (path after controller) -> its file fields, sent as multipart/form-data: the
+# schemas type them as strings
+UPLOAD_FIELDS = {("data", "load"): ("file",)}
+# The `response` of a route that answers with a file rather than JSON
+BINARY = "binary"
 
 log = logging.getLogger("reference.vease_routes")
 
@@ -73,7 +91,8 @@ class Row:
 
 
 def collect_routes(controller: dict, prefix: tuple[str, ...] = ()) -> list[Route]:
-    """The routes of the controller tree, in schema order.
+    """The routes of the controller tree, in schema order, but the routes used only by the
+    Vease browser (INTERNAL_GROUPS).
 
     A route is a node with `route` and `methods`; its path comes from its `$id`, or from
     the keys of the tree when it has none.
@@ -88,6 +107,8 @@ def collect_routes(controller: dict, prefix: tuple[str, ...] = ()) -> list[Route
                 segments = tuple(schema_id.removeprefix(CONTROLLER_ID).split("/"))
             else:
                 segments = (*prefix, key)
+            if segments[0] in INTERNAL_GROUPS:
+                continue
             methods = tuple(method.upper() for method in node["methods"])
             routes.append(Route(segments, methods, node))
         else:
@@ -242,7 +263,9 @@ def _value_type(value: object) -> str:
 
 def _is_object(schema: dict) -> bool:
     kind = schema.get("type")
-    return kind == "object" or (kind is None and ("properties" in schema or "additionalProperties" in schema))
+    return kind == "object" or (
+        kind is None and any(key in schema for key in ("properties", "patternProperties", "additionalProperties"))
+    )
 
 
 def type_label(schema: dict | bool, *roots: dict, seen: frozenset[str] = frozenset()) -> str:
@@ -369,11 +392,22 @@ def _rows(
     for name, prop in schema.get("properties", {}).items():
         full = f"{prefix}.{name}" if prefix else name
         rows += _property_rows(full, prop, name in required, roots, seen, variants)
+    full = f"{prefix}.*" if prefix else "*"
+    for pattern, prop in schema.get("patternProperties", {}).items():
+        rows += _property_rows(full, prop, False, roots, seen, variants, [_pattern_keys(pattern)])
     extra = schema.get("additionalProperties")
     if isinstance(extra, dict):
-        full = f"{prefix}.*" if prefix else "*"
         rows += _property_rows(full, extra, False, roots, seen, variants, ["any key"])
     return rows
+
+
+def _pattern_keys(pattern: str) -> str:
+    """The Values cell of the keys a patternProperties pattern allows: the names of a
+    plain alternation (`^(a|b)$`), else the pattern."""
+    names = re.fullmatch(r"\^\(([\w-]+(?:\|[\w-]+)*)\)\$", pattern)
+    if names:
+        return "keys " + ", ".join(code(name) for name in names.group(1).split("|"))
+    return f"keys matching {code(pattern)}"
 
 
 def _property_rows(
@@ -400,6 +434,7 @@ def _property_rows(
         _is_object(resolved)
         and not cycle
         and not resolved.get("properties")
+        and not resolved.get("patternProperties")
         and resolved.get("additionalProperties") is False
     ):
         values.append("empty")
@@ -453,6 +488,33 @@ def _table_or_none(rows: list[Row]) -> str:
     return render_table(rows) if rows else "None."
 
 
+def upload_fields(found: Route) -> tuple[str, ...]:
+    """The file fields of a route that its schema has: its request is then
+    multipart/form-data."""
+    properties = found.schema.get("properties", {})
+    return tuple(name for name in UPLOAD_FIELDS.get(found.segments, ()) if name in properties)
+
+
+def _parameters(found: Route, documents: tuple[dict, ...]) -> list[str]:
+    """The parameters table, after a note on the multipart/form-data body of an upload."""
+    rows = flatten(found.schema, *documents)
+    files = upload_fields(found)
+    if not files:
+        return [_table_or_none(rows)]
+    rows = [replace(row, type="file") if row.name in files else row for row in rows]
+    fields = "is a file field" if len(files) == 1 else "are file fields"
+    names = ", ".join(code(name) for name in files)
+    return [f"The request body is `multipart/form-data`, not JSON: {names} {fields}.", render_table(rows)]
+
+
+def _response(response: dict, found: Route, documents: tuple[dict, ...]) -> list[str]:
+    """The response table, or the description of a file for a binary response."""
+    if response.get("format") == BINARY:
+        description = response.get("description")
+        return ["A file (binary body).", *([render.escape_text(description)] if description else [])]
+    return [_table_or_none(flatten(response, found.schema, *documents))]
+
+
 def render_route(found: Route, level: int, document: dict | None = None) -> str:
     """A route: heading, request line, description, parameters and response tables."""
     documents = (document,) if document else ()
@@ -460,10 +522,10 @@ def render_route(found: Route, level: int, document: dict | None = None) -> str:
     parts = [route_heading(found, level), f"```http\n{request}\n```"]
     if found.schema.get("description"):
         parts.append(render.escape_text(found.schema["description"]))
-    parts += ["**Parameters**", _table_or_none(flatten(found.schema, *documents))]
+    parts += ["**Parameters**", *_parameters(found, documents)]
     response = found.schema.get("response")
     if isinstance(response, dict):
-        parts += ["**Response**", _table_or_none(flatten(response, found.schema, *documents))]
+        parts += ["**Response**", *_response(response, found, documents)]
     return "\n\n".join(parts)
 
 
@@ -480,7 +542,10 @@ def render_page(
             "methods, parameters and responses.",
         ),
         f"# {page_title(page)} routes",
-        f"HTTP routes of the Vease controller, from the `vease_schemas.json` of Vease {version}.",
+        (
+            f"HTTP routes of the Vease controller, from the `vease_schemas.json` of Vease {version}. "
+            "Routes used only by the Vease browser are not listed."
+        ),
     ]
     has_sections = any(sections)
     for section, routes in sections.items():
@@ -555,10 +620,21 @@ def vease_version() -> str:
     return version
 
 
+def schemas_override() -> Path | None:
+    """The local vease_schemas.json that SCHEMAS_ENV names, if any."""
+    value = os.environ.get(SCHEMAS_ENV)
+    return Path(value).expanduser().resolve() if value else None
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     version = vease_version()
-    document = json.loads(fetch_schemas(version).read_text())
+    schemas = schemas_override()
+    if schemas:
+        log.warning("%s: reading %s, not the schemas of the Vease %s release", SCHEMAS_ENV, schemas, version)
+    else:
+        schemas = fetch_schemas(version)
+    document = json.loads(schemas.read_text())
     groups = group_routes(collect_routes(document["api"]["controller"]))
 
     shutil.rmtree(ROUTES_DIR, ignore_errors=True)

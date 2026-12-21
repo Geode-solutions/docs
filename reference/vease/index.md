@@ -12,7 +12,8 @@ Its controller lets another program drive it:
 
 - the [`vease` Python client](/reference/vease/client), which installs, launches and drives
   Vease;
-- the [HTTP routes](/reference/vease/routes/general) of the controller, which the client calls.
+- the [HTTP routes](/reference/vease/routes/general) of the controller, which the client calls
+  (routes used only by the Vease browser are not listed).
 
 ## Install
 

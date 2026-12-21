@@ -145,3 +145,15 @@ def test_other_files_do_not_regenerate(site):
 def test_only_cpp_ref_gets_allow_cpp_failure(site, argv, cpp_argv):
     build.main(argv)
     assert site.argvs == [cpp_argv]
+
+
+def test_vease_schemas_regenerates_and_does_not_mark_the_run_complete(site, monkeypatch):
+    build.main([])
+    site.calls.clear()
+    monkeypatch.setenv("VEASE_SCHEMAS", "/local/vease_schemas.json")
+    build.main([])
+    assert site.calls == ORDER
+    site.calls.clear()
+    monkeypatch.delenv("VEASE_SCHEMAS")
+    build.main([])
+    assert site.calls == ORDER

@@ -66,6 +66,21 @@ def test_collect_routes_finds_every_leaf_with_its_full_path():
     assert routes[4].segments == ("style", "mesh", "points", "color")
 
 
+def test_collect_routes_skips_the_routes_of_the_vease_browser():
+    controller = {
+        **CONTROLLER,
+        "internal": {
+            "commands": {"stream": route("api/controller/internal/commands/stream", methods=["GET"])},
+            "files": {"download": route("api/controller/internal/files/download", methods=["GET"])},
+        },
+        # Older releases: the same routes at the top level
+        "commands": {"reply": route("api/controller/commands/reply")},
+        "files": {"upload": {"route": "/upload", "methods": ["POST"], "properties": {}}},
+    }
+    paths = [r.path for r in vease_routes.collect_routes(controller)]
+    assert paths == [r.path for r in vease_routes.collect_routes(CONTROLLER)]
+
+
 def test_collect_routes_uses_the_tree_keys_without_an_id():
     controller = {"data": {"list": {"route": "/list", "methods": ["GET"], "properties": {}}}}
     (found,) = vease_routes.collect_routes(controller)
@@ -316,6 +331,75 @@ def test_flatten_any_value_map_and_type_lists():
     ]
 
 
+def test_flatten_pattern_properties_lists_the_keys_of_a_plain_alternation():
+    schema = {
+        "type": "object",
+        "properties": {
+            "style": {
+                "type": "object",
+                "properties": {"visibility": {"type": "boolean", "description": "Shown."}},
+                "patternProperties": {
+                    "^(points|edges)$": {
+                        "title": "ElementStyle",
+                        "type": "object",
+                        "description": "Style of the elements its key names.",
+                        "properties": {"size": {"type": "integer", "description": "Size.", "minimum": 0}},
+                    },
+                    "^x_[a-z]+$": {"type": "string", "description": "An extension."},
+                },
+                "additionalProperties": True,
+            },
+            "flags": {"patternProperties": {"^(a|b)$": {"type": "boolean"}}, "additionalProperties": False},
+        },
+    }
+    assert vease_routes.flatten(schema) == [
+        Row("style", "object", False, []),
+        Row("style.visibility", "boolean", False, [], "Shown."),
+        Row("style.*", "ElementStyle", False, ["keys `points`, `edges`"], "Style of the elements its key names."),
+        Row("style.*.size", "integer", False, ["≥ 0"], "Size."),
+        Row("style.*", "string", False, ["keys matching `^x_[a-z]+$`"], "An extension."),
+        Row("flags", "object", False, []),
+        Row("flags.*", "boolean", False, ["keys `a`, `b`"]),
+    ]
+
+
+def test_flatten_keeps_the_descriptions_of_nested_variant_and_item_properties():
+    schema = {
+        "type": "object",
+        "properties": {
+            "response": {
+                "description": "The result.",
+                "oneOf": [
+                    {
+                        "title": "Loaded",
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "array",
+                                "description": "The loaded data.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {"id": {"$ref": "#/$defs/Id", "description": "Id of the data."}},
+                                },
+                            }
+                        },
+                    },
+                    {"type": "object", "properties": {"project": {"type": "string", "description": "A file name."}}},
+                ],
+            },
+            "ids": {"type": "array", "description": "Ids.", "items": {"$ref": "#/$defs/Id"}},
+        },
+        "$defs": {"Id": {"type": "string", "description": "An id."}},
+    }
+    assert [(row.name, row.description) for row in vease_routes.flatten(schema)] == [
+        ("response", "The result."),
+        ("response.data", "The loaded data."),
+        ("response.data[].id", "Id of the data."),
+        ("response.project", "A file name."),
+        ("ids", "Ids."),
+    ]
+
+
 def test_flatten_all_of_merges_the_properties():
     schema = {
         "allOf": [
@@ -380,6 +464,43 @@ def test_render_route_has_the_heading_the_parameters_and_the_response():
     assert "| `statusCode` | `integer` | yes |  |" in markdown
 
 
+def test_render_route_shows_its_description_under_the_request_line():
+    schema = route("api/controller/data/list", methods=["GET"], description="Lists the <loaded> data.")
+    markdown = vease_routes.render_route(Route(("data", "list"), ("GET",), schema), 2)
+    assert "GET /api/controller/data/list\n```\n\nLists the &lt;loaded&gt; data.\n\n**Parameters**" in markdown
+
+
+def test_render_route_binary_response_is_a_file():
+    schema = route(
+        "api/controller/export/file",
+        methods=["GET"],
+        response={"format": "binary", "description": "The bytes of the file."},
+    )
+    markdown = vease_routes.render_route(Route(("export", "file"), ("GET",), schema), 2)
+    assert markdown.endswith("**Response**\n\nA file (binary body).\n\nThe bytes of the file.")
+
+
+def test_render_route_upload_field_is_a_multipart_file():
+    schema = route(
+        "api/controller/data/load",
+        properties={"file": {"type": "string", "description": "The file to load."}},
+        required=["file"],
+    )
+    markdown = vease_routes.render_route(Route(("data", "load"), ("POST",), schema), 2)
+    assert (
+        "**Parameters**\n\n"
+        "The request body is `multipart/form-data`, not JSON: `file` is a file field.\n\n"
+        "| Name | Type | Required | Values | Description |"
+    ) in markdown
+    assert "| `file` | `file` | yes |  | The file to load. |" in markdown
+
+
+def test_render_route_without_the_upload_field_has_no_multipart_note():
+    schema = route("api/controller/data/load")
+    markdown = vease_routes.render_route(Route(("data", "load"), ("POST",), schema), 2)
+    assert "multipart" not in markdown and "**Parameters**\n\nNone." in markdown
+
+
 def test_render_route_without_parameters_says_so():
     found = Route(("data", "list"), ("GET",), route("api/controller/data/list", methods=["GET"]))
     assert "**Parameters**\n\nNone." in vease_routes.render_route(found, 2)
@@ -394,6 +515,7 @@ def test_render_page_with_sections_puts_routes_one_level_below():
     assert "4.4.0" in markdown.split("\n\n")[2]
     assert "## Mesh: points {#mesh-points}" in markdown
     assert "### POST /api/controller/style/mesh/points/color {#post-style-mesh-points-color}" in markdown
+    assert "Routes used only by the Vease browser are not listed." in markdown.split("\n\n")[2]
     flat = vease_routes.render_page("data", groups["data"], "4.4.0")
     assert "## GET /api/controller/data/list {#get-data-list}" in flat
 
@@ -439,3 +561,25 @@ def test_flatten_boolean_schemas_accept_any_value_or_none():
 @pytest.mark.parametrize("schema, expected", [(True, "any"), (False, "never")])
 def test_type_label_of_a_boolean_schema(schema, expected):
     assert vease_routes.type_label(schema) == expected
+
+
+# --- main -------------------------------------------------------------------
+
+
+def test_main_reads_the_schemas_of_vease_schemas_without_caching_them(monkeypatch, tmp_path, caplog):
+    schemas = tmp_path / "local" / "vease_schemas.json"
+    schemas.parent.mkdir()
+    schemas.write_text(json.dumps({"api": {"controller": CONTROLLER}}))
+    routes_dir = tmp_path / "reference" / "vease" / "routes"
+    monkeypatch.setenv("VEASE_SCHEMAS", str(schemas))
+    monkeypatch.setattr(vease_routes, "ROOT", tmp_path)
+    monkeypatch.setattr(vease_routes, "ROUTES_DIR", routes_dir)
+    monkeypatch.setattr(vease_routes, "VEASE_CACHE", tmp_path / "cache")
+    monkeypatch.setattr(vease_routes, "vease_version", lambda: "4.4.0")
+    monkeypatch.setattr(vease_routes, "fetch_schemas", lambda version: pytest.fail("fetched the release schemas"))
+    with caplog.at_level("INFO"):
+        assert vease_routes.main() == 0
+    assert sorted(path.name for path in routes_dir.iterdir()) == ["data.md", "general.md", "sidebar.json", "style.md"]
+    assert "Vease 4.4.0" in (routes_dir / "data.md").read_text()
+    assert str(schemas) in caplog.text and "VEASE_SCHEMAS" in caplog.text
+    assert not (tmp_path / "cache").exists()

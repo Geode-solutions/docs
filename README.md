@@ -32,6 +32,10 @@ npm run docs:dev
 - Each generator also runs alone: `npm run reference:python`, `reference:formats`
   (after `reference:python`, whose venv it imports), `reference:vease`, `reference:cpp`,
   then `reference:crosslink`.
+- `VEASE_SCHEMAS=<path to vease_schemas.json> npm run reference:vease` generates the
+  Vease routes from a local Vease checkout rather than from the pinned release, to check
+  the pages of unreleased schemas. The file is not cached and the pages still show the
+  pinned version; run `npm run reference:vease` without it to go back to the release.
 - The tables of [File formats](reference/formats.md) list the formats the open-source
   packages register once imported. Their notes are written by hand in
   [`scripts/reference/format-notes.yml`](scripts/reference/format-notes.yml): the

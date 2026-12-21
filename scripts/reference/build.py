@@ -11,6 +11,8 @@ cross-links.
    outputs are still there, the C++ pages of every package included, stop: the pages are
    up to date. Otherwise, or with --force, run the generators in order: python_ref,
    formats_ref (in the venv python_ref installs), vease_routes, cpp_ref, crosslink.
+   With VEASE_SCHEMAS (local Vease schemas, see vease_routes), always run them, and do not
+   mark the run complete: the next run without it regenerates the released pages.
 
 A generator that fails stops the run. cpp_ref fails when any C++ package cannot be
 fetched or documented (no access to a commercial release: no `gh auth login`), unless
@@ -104,7 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     resolved = versions.check_versions(modules, *versions.fetch_versions())
     changed = versions.write_lock(resolved, LOCK_FILE)
     cpp_packages = [module.name for module in modules if module.name in resolved and module.section != "vease"]
-    if not args.force and up_to_date(changed, cpp_packages):
+    local_schemas = vease_routes.schemas_override()
+    if not args.force and not local_schemas and up_to_date(changed, cpp_packages):
         log.info("reference up to date with %s: skipped (--force to regenerate)", LOCK_FILE.name)
         return 0
 
@@ -124,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         log.error("reference:%s failed with exit code %d", name, code)
         return code
-    if complete:
+    if complete and not local_schemas:
         STAMP_FILE.write_text(stamp())
     return 0
 
