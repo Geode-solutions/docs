@@ -1,19 +1,32 @@
 """Generate the reference of the Vease controller HTTP routes from the released schemas.
 
     uv run --project scripts/reference scripts/reference/vease_routes.py
+    VEASE_SCHEMAS=path/to/vease_schemas.json npm run reference:vease
 
 1. Read the Vease version from .reference-cache/versions.lock.json (written by
    versions.py, or here when there is no lock yet).
 2. Download vease-<version>.tgz from the v<version> release of Geode-solutions/Vease, and
-   keep its package/vease_schemas.json in .reference-cache/vease/<version>/.
+   keep its package/vease_schemas.json in .reference-cache/vease/<version>/. With the
+   VEASE_SCHEMAS environment variable, read that file instead, not cached, to check the
+   pages of unreleased schemas: the pages still show the pinned version.
 3. Write one page per route group of `api.controller`, reference/vease/routes/<group>.md
    (the routes directly under the controller, such as version and colormaps, go to
-   general.md), and the sidebar fragment reference/vease/routes/sidebar.json.
+   general.md), and the sidebar fragment reference/vease/routes/sidebar.json. The routes
+   used only by the Vease browser, under `internal` (`commands` and `files` in older
+   releases, which have no `internal`), are left out.
+4. Link each route and the method of the `vease` Python client that calls it, both ways,
+   when the Python reference is there (run python_ref.py first): the resources of the
+   client mirror the route tree (client_methods).
 
-Each route lists its methods, its full path, then its parameters and its response as
-tables, nested objects flattened with dotted names (`camera.zoom`), array items with
-brackets (`slices[].axis`) and `$ref` resolved. The schemas have no descriptions yet: the
-Description column appears once they do.
+Each page starts with a curl example of one of its routes (example_route), with the
+required parameters of its schema. Each route lists its methods, its full path, the client
+method that calls it, its description, then its parameters, with where they go (query
+string, JSON body or multipart/form-data body), and its response as tables, with a
+Description column when the schemas have some. Nested objects are flattened with dotted
+names (`camera.zoom`), array items with brackets (`slices[].axis`), map values with `*`
+(`style.*.size`, the allowed keys in the Values column), and `$ref` resolved. A binary
+response is a file; a request property with a `contentMediaType` is a file field of a
+multipart/form-data body (upload_fields).
 """
 
 from __future__ import annotations
@@ -21,15 +34,18 @@ from __future__ import annotations
 import html
 import json
 import logging
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+import crosslink
 import render
 import versions
 from versions import CACHE_DIR, ROOT
@@ -41,6 +57,27 @@ ROUTES_DIR = ROOT / "reference" / "vease" / "routes"
 ROUTES_LINK = "/reference/vease/routes"
 CONTROLLER_ID = "api/controller/"
 GENERAL = "general"
+# Overrides the release schemas with a local vease_schemas.json
+SCHEMAS_ENV = "VEASE_SCHEMAS"
+# The group of the routes used only by the Vease browser, and their groups at the top level
+# in older releases, which have no `internal`
+INTERNAL = "internal"
+LEGACY_INTERNAL_GROUPS = ("commands", "files")
+# The `response` of a route that answers with a file rather than JSON
+BINARY = "binary"
+# The file that the curl example of an upload sends
+UPLOAD_EXAMPLE = "model.og_brep"
+# The hand-written page that shows the whole flow over HTTP, from a file to a screenshot
+FLOW_LINK = "/reference/vease/#drive-vease-over-http"
+# The symbol index of the Python reference and the members each class inherits
+# (python_ref.py), and the pages of the Python client
+PYTHON_INDEX = CACHE_DIR / "python-index.json"
+PYTHON_INHERITED = CACHE_DIR / "python-inherited.json"
+CLIENT_FOLDER = "reference/vease/client"
+# The class of the client object, whose resources mirror the route tree, and its name in
+# the examples
+CLIENT_CLASS = "vease.Vease"
+CLIENT_NAME = "vease"
 
 log = logging.getLogger("reference.vease_routes")
 
@@ -72,12 +109,19 @@ class Row:
 # --- routes, pages and anchors ----------------------------------------------
 
 
-def collect_routes(controller: dict, prefix: tuple[str, ...] = ()) -> list[Route]:
-    """The routes of the controller tree, in schema order.
+def collect_routes(controller: dict) -> list[Route]:
+    """The routes of the controller tree, in schema order, but the routes used only by the
+    Vease browser: those of INTERNAL, or of LEGACY_INTERNAL_GROUPS when the controller has
+    no INTERNAL.
 
     A route is a node with `route` and `methods`; its path comes from its `$id`, or from
     the keys of the tree when it has none.
     """
+    skipped = (INTERNAL,) if INTERNAL in controller else LEGACY_INTERNAL_GROUPS
+    return _collect(controller, (), skipped)
+
+
+def _collect(controller: dict, prefix: tuple[str, ...], skipped: tuple[str, ...]) -> list[Route]:
     routes = []
     for key, node in controller.items():
         if not isinstance(node, dict):
@@ -88,10 +132,12 @@ def collect_routes(controller: dict, prefix: tuple[str, ...] = ()) -> list[Route
                 segments = tuple(schema_id.removeprefix(CONTROLLER_ID).split("/"))
             else:
                 segments = (*prefix, key)
+            if segments[0] in skipped:
+                continue
             methods = tuple(method.upper() for method in node["methods"])
             routes.append(Route(segments, methods, node))
         else:
-            routes.extend(collect_routes(node, (*prefix, key)))
+            routes.extend(_collect(node, (*prefix, key), skipped))
     return routes
 
 
@@ -131,6 +177,15 @@ def route_heading(found: Route, level: int) -> str:
 
 def page_link(page: str) -> str:
     return f"{ROUTES_LINK}/{page}"
+
+
+def route_link(found: Route) -> str:
+    return f"{page_link(page_of(found.segments))}#{route_anchor(found)}"
+
+
+def route_name(found: Route) -> str:
+    """The methods and the full path of a route: `POST /api/controller/data/load`."""
+    return f"{', '.join(found.methods)} {found.path}"
 
 
 def page_title(page: str) -> str:
@@ -242,7 +297,9 @@ def _value_type(value: object) -> str:
 
 def _is_object(schema: dict) -> bool:
     kind = schema.get("type")
-    return kind == "object" or (kind is None and ("properties" in schema or "additionalProperties" in schema))
+    return kind == "object" or (
+        kind is None and any(key in schema for key in ("properties", "patternProperties", "additionalProperties"))
+    )
 
 
 def type_label(schema: dict | bool, *roots: dict, seen: frozenset[str] = frozenset()) -> str:
@@ -308,6 +365,8 @@ def constraints(schema: dict, roots: tuple[dict, ...] = (), seen: frozenset[str]
         found.append(f"pattern {code(schema['pattern'])}")
     if "format" in schema:
         found.append(f"format {code(schema['format'])}")
+    if "contentMediaType" in schema:
+        found.append(f"media type {code(schema['contentMediaType'])}")
     for key, symbol, exclusive_key, exclusive_symbol in (
         ("minimum", "≥", "exclusiveMinimum", ">"),
         ("maximum", "≤", "exclusiveMaximum", "<"),
@@ -369,11 +428,22 @@ def _rows(
     for name, prop in schema.get("properties", {}).items():
         full = f"{prefix}.{name}" if prefix else name
         rows += _property_rows(full, prop, name in required, roots, seen, variants)
+    full = f"{prefix}.*" if prefix else "*"
+    for pattern, prop in schema.get("patternProperties", {}).items():
+        rows += _property_rows(full, prop, False, roots, seen, variants, [_pattern_keys(pattern)])
     extra = schema.get("additionalProperties")
     if isinstance(extra, dict):
-        full = f"{prefix}.*" if prefix else "*"
         rows += _property_rows(full, extra, False, roots, seen, variants, ["any key"])
     return rows
+
+
+def _pattern_keys(pattern: str) -> str:
+    """The Values cell of the keys a patternProperties pattern allows: the names of a
+    plain alternation (`^(a|b)$`), else the pattern."""
+    names = re.fullmatch(r"\^\(([\w-]+(?:\|[\w-]+)*)\)\$", pattern)
+    if names:
+        return "keys " + ", ".join(code(name) for name in names.group(1).split("|"))
+    return f"keys matching {code(pattern)}"
 
 
 def _property_rows(
@@ -400,6 +470,7 @@ def _property_rows(
         _is_object(resolved)
         and not cycle
         and not resolved.get("properties")
+        and not resolved.get("patternProperties")
         and resolved.get("additionalProperties") is False
     ):
         values.append("empty")
@@ -453,24 +524,72 @@ def _table_or_none(rows: list[Row]) -> str:
     return render_table(rows) if rows else "None."
 
 
-def render_route(found: Route, level: int, document: dict | None = None) -> str:
-    """A route: heading, request line, description, parameters and response tables."""
+# Where the parameters of a route that is neither a GET nor an upload go
+JSON_BODY = "As a JSON body (`Content-Type: application/json`)."
+
+
+def upload_fields(found: Route, *documents: dict) -> tuple[str, ...]:
+    """The file fields of a route: the properties of its request whose schema, `$ref`
+    resolved, has a `contentMediaType`. Its request is then multipart/form-data."""
+    roots = (found.schema, *documents)
+    return tuple(
+        name
+        for name, prop in found.schema.get("properties", {}).items()
+        if "contentMediaType" in _resolve(prop, roots, frozenset())[0]
+    )
+
+
+def _parameters(found: Route, documents: tuple[dict, ...]) -> list[str]:
+    """The parameters table, after where they go: the query string of a GET, a
+    multipart/form-data body for an upload, else a JSON body."""
+    rows = flatten(found.schema, *documents)
+    if not rows:
+        return ["None."]
+    files = upload_fields(found, *documents)
+    if not files:
+        where = "In the query string." if found.methods[0] == "GET" else JSON_BODY
+        return [where, render_table(rows)]
+    rows = [replace(row, type="file") if row.name in files else row for row in rows]
+    fields = "is a file field" if len(files) == 1 else "are file fields"
+    names = ", ".join(code(name) for name in files)
+    return [f"The request body is `multipart/form-data`, not JSON: {names} {fields}.", render_table(rows)]
+
+
+def _response(response: dict, found: Route, documents: tuple[dict, ...]) -> list[str]:
+    """The response table, or the description of a file for a binary response."""
+    if response.get("format") == BINARY:
+        description = response.get("description")
+        return ["A file (binary body).", *([render.escape_text(description)] if description else [])]
+    return [_table_or_none(flatten(response, found.schema, *documents))]
+
+
+def render_route(found: Route, level: int, document: dict | None = None, client: ClientMethod | None = None) -> str:
+    """A route: heading, request line, client method, description, parameters and
+    response tables."""
     documents = (document,) if document else ()
     request = "\n".join(f"{method} {found.path}" for method in found.methods)
     parts = [route_heading(found, level), f"```http\n{request}\n```"]
+    if client:
+        parts.append(f"Python: [{code(client.name)}]({client.link})")
     if found.schema.get("description"):
         parts.append(render.escape_text(found.schema["description"]))
-    parts += ["**Parameters**", _table_or_none(flatten(found.schema, *documents))]
+    parts += ["**Parameters**", *_parameters(found, documents)]
     response = found.schema.get("response")
     if isinstance(response, dict):
-        parts += ["**Response**", _table_or_none(flatten(response, found.schema, *documents))]
+        parts += ["**Response**", *_response(response, found, documents)]
     return "\n\n".join(parts)
 
 
 def render_page(
-    page: str, sections: dict[tuple[str, ...], list[Route]], version: str, document: dict | None = None
+    page: str,
+    sections: dict[tuple[str, ...], list[Route]],
+    version: str,
+    document: dict | None = None,
+    client: dict[tuple[str, ...], ClientMethod] | None = None,
 ) -> str:
-    """The page of a route group: by section (object type and part) when it has some."""
+    """The page of a route group: a curl example, then the routes by section (object type
+    and part) when it has some; client maps routes to their client methods."""
+    client = client or {}
     count = sum(len(routes) for routes in sections.values())
     where = "directly under /" + CONTROLLER_ID.rstrip("/") if page == GENERAL else f"under /{CONTROLLER_ID}{page}"
     parts = [
@@ -480,14 +599,19 @@ def render_page(
             "methods, parameters and responses.",
         ),
         f"# {page_title(page)} routes",
-        f"HTTP routes of the Vease controller, from the `vease_schemas.json` of Vease {version}.",
+        (
+            f"HTTP routes of the Vease controller, from the `vease_schemas.json` of Vease {version}. "
+            "Routes used only by the Vease browser are not listed."
+        ),
+        render_example(sections, document),
     ]
     has_sections = any(sections)
     for section, routes in sections.items():
         if has_sections:
             title, anchor = (section_title(section), section_anchor(section)) if section else ("General", GENERAL)
             parts.append(render.heading(2, title, anchor))
-        parts += [render_route(found, 3 if has_sections else 2, document) for found in routes]
+        level = 3 if has_sections else 2
+        parts += [render_route(found, level, document, client.get(found.segments)) for found in routes]
     return "\n\n".join(parts) + "\n"
 
 
@@ -500,6 +624,203 @@ def sidebar(groups: dict[str, dict]) -> list[dict]:
             "items": [{"text": page_title(page), "link": page_link(page)} for page in groups],
         }
     ]
+
+
+# --- examples ---------------------------------------------------------------
+
+
+def required_parameters(found: Route) -> list[str]:
+    """The required parameters of a route that its schema describes."""
+    properties = found.schema.get("properties", {})
+    return [name for name in found.schema.get("required", []) if name in properties]
+
+
+def _example_number(schema: dict) -> int | float:
+    """The smallest number schema allows, one above an exclusive bound, else 0 (or its
+    maximum when that is negative)."""
+    minimum, exclusive = schema.get("minimum"), schema.get("exclusiveMinimum")
+    if isinstance(exclusive, bool):  # draft 4: a flag on minimum
+        minimum, exclusive = (None, minimum) if exclusive else (minimum, None)
+    if minimum is not None:
+        return minimum
+    if exclusive is not None:
+        return exclusive + 1
+    maximum = schema.get("maximum")
+    return maximum if maximum is not None and maximum < 0 else 0
+
+
+def example_value(schema: dict | bool, name: str, roots: tuple[dict, ...] = (), seen: frozenset[str] = frozenset()):
+    """A value that schema accepts, for an example: its default, const or first enum
+    value, the first variant, the smallest number, `true`, the required properties of an
+    object, minItems items (at least one) of an array; else the placeholder `<title>`, or
+    `<name>` for a schema without a title."""
+    schema, _, seen, cycle = _resolve(schema, roots, seen)
+    if cycle:
+        return f"<{name}>"
+    schema = _merge_all_of(schema, roots, seen)
+    for key in ("default", "const"):
+        if key in schema:
+            return schema[key]
+    if schema.get("enum"):
+        return schema["enum"][0]
+    alternatives = schema.get("oneOf") or schema.get("anyOf")
+    if alternatives:
+        return example_value(alternatives[0], name, roots, seen)
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        kind = next((one for one in kind if one != "null"), "null")
+    if kind in ("integer", "number"):
+        return _example_number(schema)
+    if kind == "boolean":
+        return True
+    if kind == "null":
+        return None
+    if kind == "array":
+        items = schema.get("items", True)
+        count = max(schema.get("minItems", 1), 1)
+        return [example_value(items if isinstance(items, (dict, bool)) else True, name, roots, seen)] * count
+    if _is_object(schema):
+        required = schema.get("required", [])
+        properties = schema.get("properties", {})
+        return {key: example_value(prop, key, roots, seen) for key, prop in properties.items() if key in required}
+    return f"<{schema.get('title') or name}>"
+
+
+def _form_text(value: object) -> str:
+    """A value in a query or a form field: strings as they are, the others as JSON."""
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def curl_example(found: Route, document: dict | None = None) -> str:
+    """A curl command that calls a route at $VEASE_URL with the example values of its
+    required parameters (example_value): in the query of a GET, as a multipart/form-data
+    body for an upload (upload_fields: its file fields get UPLOAD_EXAMPLE), else as a JSON
+    body."""
+    documents = (document,) if document else ()
+    roots = (found.schema, *documents)
+    properties = found.schema.get("properties", {})
+    files = upload_fields(found, *documents)
+    values = {
+        name: example_value(properties[name], name, roots) for name in required_parameters(found) if name not in files
+    }
+    url = f'"$VEASE_URL{found.path}"'
+    method = found.methods[0]
+    if files:
+        fields = [f"{name}=@{UPLOAD_EXAMPLE}" for name in files]
+        fields += [f"{name}={_form_text(value)}" for name, value in values.items()]
+        return " ".join(["curl", *(f"-F {shlex.quote(field)}" for field in fields), url])
+    if method == "GET":
+        query = [f"--data-urlencode {shlex.quote(f'{name}={_form_text(value)}')}" for name, value in values.items()]
+        return " ".join(["curl", "-G", url, *query]) if query else f"curl {url}"
+    body = shlex.quote(json.dumps(values))
+    return f'curl -X {method} {url} \\\n  -H "Content-Type: application/json" \\\n  -d {body}'
+
+
+def example_route(sections: dict[tuple[str, ...], list[Route]], document: dict | None = None) -> Route:
+    """The route that the example of a page calls: an upload first (upload_fields), then a
+    route with required parameters, a GET first (they go in its query), else the first
+    route."""
+    documents = (document,) if document else ()
+    routes = [found for routes in sections.values() for found in routes]
+    return min(
+        routes,
+        key=lambda found: (
+            not upload_fields(found, *documents),
+            not required_parameters(found),
+            found.methods[0] != "GET",
+        ),
+    )
+
+
+def render_example(sections: dict[tuple[str, ...], list[Route]], document: dict | None = None) -> str:
+    """The Example section of a page: the curl command of its example_route."""
+    found = example_route(sections, document)
+    command = curl_example(found, document)
+    text = (
+        "With `VEASE_URL` set to the `url` that `python -m vease status` prints, "
+        f"this calls [{code(route_name(found))}](#{route_anchor(found)})"
+    )
+    if required_parameters(found):
+        text += " with its required parameters"
+    if "<" in command:
+        text += "; the values in `<…>` are placeholders"
+    text += f". [Drive Vease over HTTP]({FLOW_LINK}) shows the whole flow, from loading a file to a screenshot."
+    return "\n\n".join([render.heading(2, "Example", "example"), text, f"```bash\n{command}\n```"])
+
+
+# --- Python client ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ClientMethod:
+    """A method of the Python client: its name from the client object (vease.data.list)
+    and the link of its documentation."""
+
+    name: str
+    link: str
+
+
+def client_methods(index: dict[str, dict], inherited: dict[str, dict]) -> dict[tuple[str, ...], ClientMethod]:
+    """The public methods of the Python client, by the route path they call: the resources
+    of the client mirror the route tree (vease.style.model.surfaces.coloring calls
+    style/model/surfaces/coloring).
+
+    From the symbol index of the Python reference and the members each class inherits
+    (python_ref.py), follows from CLIENT_CLASS the attributes set to an object of a known
+    class (their `type`: vease.data is a DataResource), down to their methods; a class
+    is followed once on a path."""
+    members: dict[str, dict[str, dict]] = {}
+    for qualname, entry in [*index.items(), *inherited.items()]:
+        owner, _, name = qualname.rpartition(".")
+        if not name.startswith("_"):
+            members.setdefault(owner, {}).setdefault(name, entry)
+    found: dict[tuple[str, ...], ClientMethod] = {}
+
+    def walk(cls: str, path: tuple[str, ...], seen: frozenset[str]) -> None:
+        for name, entry in members.get(cls, {}).items():
+            if entry["kind"] == "method":
+                found[(*path, name)] = ClientMethod(".".join([CLIENT_NAME, *path, name]), entry["link"])
+            elif entry["kind"] == "attribute":
+                held = entry.get("type") or index.get(f"{entry.get('inherited_from')}.{name}", {}).get("type")
+                if held and held not in seen:
+                    walk(held, (*path, name), seen | {held})
+
+    walk(CLIENT_CLASS, (), frozenset({CLIENT_CLASS}))
+    return found
+
+
+def load_client_methods(root: Path) -> dict[tuple[str, ...], ClientMethod]:
+    """client_methods from the files of the Python reference, but those whose heading is
+    not on a page of root; none without the reference."""
+    if not PYTHON_INDEX.exists():
+        log.info("%s missing: the routes are not linked to the Python client", PYTHON_INDEX.name)
+        return {}
+    index = json.loads(PYTHON_INDEX.read_text())
+    inherited = json.loads(PYTHON_INHERITED.read_text()) if PYTHON_INHERITED.exists() else {}
+    pages: dict[Path, str] = {}
+    return {
+        segments: method
+        for segments, method in client_methods(index, inherited).items()
+        if crosslink.heading_exists(method.link, root, pages)
+    }
+
+
+def link_client_pages(routes: list[Route], methods: dict[tuple[str, ...], ClientMethod], root: Path) -> int:
+    """Under each client method of the pages of root, the line of the routes it calls
+    (`HTTP: ...`, as crosslink.py writes its lines), the lines of a previous run removed;
+    return the number of methods linked."""
+    by_link: dict[str, list[Route]] = {}
+    for found in sorted(routes, key=lambda found: found.segments):
+        method = methods.get(found.segments)
+        if method:
+            by_link.setdefault(method.link, []).append(found)
+    wanted: dict[Path, dict[str | None, str]] = {}
+    for link, linked in by_link.items():
+        path, anchor = crosslink.page_of(link, root)
+        names = ", ".join(f"[{code(route_name(found))}]({route_link(found)})" for found in linked)
+        wanted.setdefault(path, {})[anchor] = f"HTTP: {names}"
+    crosslink.write_lines(wanted, [root / CLIENT_FOLDER])
+    return len(by_link)
 
 
 # --- main -------------------------------------------------------------------
@@ -555,21 +876,36 @@ def vease_version() -> str:
     return version
 
 
+def schemas_override() -> Path | None:
+    """The local vease_schemas.json that SCHEMAS_ENV names, if any."""
+    value = os.environ.get(SCHEMAS_ENV)
+    return Path(value).expanduser().resolve() if value else None
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     version = vease_version()
-    document = json.loads(fetch_schemas(version).read_text())
-    groups = group_routes(collect_routes(document["api"]["controller"]))
+    schemas = schemas_override()
+    if schemas:
+        log.warning("%s: reading %s, not the schemas of the Vease %s release", SCHEMAS_ENV, schemas, version)
+    else:
+        schemas = fetch_schemas(version)
+    document = json.loads(schemas.read_text())
+    routes = collect_routes(document["api"]["controller"])
+    groups = group_routes(routes)
+    methods = load_client_methods(ROOT)
 
     shutil.rmtree(ROUTES_DIR, ignore_errors=True)
     ROUTES_DIR.mkdir(parents=True)
     for page, sections in groups.items():
         path = ROUTES_DIR / f"{page}.md"
-        path.write_text(render_page(page, sections, version, document))
+        path.write_text(render_page(page, sections, version, document, methods))
         count = sum(len(routes) for routes in sections.values())
         log.info("%s: %d routes", path.relative_to(ROOT), count)
     (ROUTES_DIR / "sidebar.json").write_text(json.dumps(sidebar(groups), indent=2) + "\n")
+    linked = sum(found.segments in methods for found in routes)
     log.info("wrote %d pages for Vease %s", len(groups), version)
+    log.info("linked %d routes and %d Python client methods", linked, link_client_pages(routes, methods, ROOT))
     return 0
 
 

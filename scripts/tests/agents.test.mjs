@@ -14,6 +14,7 @@ import {
   scopeOf,
   sortPackageList,
   shortTitle,
+  veaseOverviewPages,
   writeAgentFiles,
 } from "../../.vitepress/agents.mjs";
 import { checkAgentFiles } from "../check-agent-files.mjs";
@@ -41,6 +42,7 @@ test("packageOf gives the package a reference page documents", () => {
     "reference/cpp/index.md",
     "reference/python/index.md",
     "reference/vease/index.md",
+    "reference/vease/agents.md",
     "reference/formats.md",
     "guides/models.md",
   ]) {
@@ -56,6 +58,21 @@ test("languageOf gives the language of the list of a reference page", () => {
   assert.equal(languageOf("reference/vease/routes/data.md"), "http");
   assert.equal(languageOf("reference/vease/index.md"), null);
   assert.equal(languageOf("guides/models.md"), null);
+});
+
+test("veaseOverviewPages gives the hand-written Vease pages, the overview first", () => {
+  const pages = [
+    "reference/vease/agents.md",
+    "reference/vease/client.md",
+    "reference/vease/index.md",
+    "reference/vease/routes/data.md",
+    "reference/formats.md",
+  ];
+  assert.deepEqual(veaseOverviewPages(pages), [
+    "reference/vease/index.md",
+    "reference/vease/agents.md",
+  ]);
+  assert.deepEqual(veaseOverviewPages(["reference/vease/client.md"]), []);
 });
 
 test("referencedPackages gives the packages whose reference a page links to", () => {
@@ -137,7 +154,17 @@ function makeSite(reference) {
   );
   write("reference/index.md", "# Reference\n\nThe reference.\n");
   write("reference/vease/index.md", '---\ndescription: "Drive Vease."\n---\n\n# Vease\n');
-  const pages = ["index.md", "guides/models.md", "reference/index.md", "reference/vease/index.md"];
+  write(
+    "reference/vease/agents.md",
+    '---\ndescription: "Drive Vease from an AI agent."\n---\n\n# AI agents\n',
+  );
+  const pages = [
+    "index.md",
+    "guides/models.md",
+    "reference/index.md",
+    "reference/vease/agents.md",
+    "reference/vease/index.md",
+  ];
   if (reference) {
     write(
       "reference/cpp/opengeode-core/SurfaceMesh.md",
@@ -271,6 +298,7 @@ function makeSite(reference) {
         text: "Vease",
         items: [
           { text: "Overview", link: "/reference/vease/" },
+          { text: "AI agents", link: "/reference/vease/agents" },
           { text: "Python client", link: "/reference/vease/client" },
         ],
       },
@@ -365,9 +393,18 @@ test("with the reference: twins, llms files and symbols that all resolve", async
     /- \[SurfaceMesh\]\(\/reference\/cpp\/opengeode-core\/SurfaceMesh\.md\): geode::SurfaceMesh: A surface\./,
   );
   assert.ok(!fs.existsSync(path.join(outDir, "llms/opengeode-core/http.txt")));
-  // Vease: the hand-written overview in its index, the client in its Python list
+  // Vease: the hand-written overview and AI agents pages in its index, the client in its
+  // Python list
   const vease = read("llms/vease.txt");
-  assert.match(vease, /## Overview\n\n- \[Vease\]\(\/reference\/vease\/index\.md\): Drive Vease\./);
+  assert.match(
+    vease,
+    /## Overview\n\n- \[Vease\]\(\/reference\/vease\/index\.md\): Drive Vease\.\n- \[AI agents\]\(\/reference\/vease\/agents\.md\): Drive Vease from an AI agent\.\n/,
+  );
+  // llms.txt: the hand-written Vease pages, then the client
+  assert.match(
+    llms,
+    /## Reference: Vease\n\n- \[Vease\]\(\/reference\/vease\/index\.md\): Drive Vease\.\n- \[AI agents\]\(\/reference\/vease\/agents\.md\): .*\n\n## Reference: Vease client\n\n- \[Vease Python client\]/,
+  );
   assert.match(vease, /- \[Python API\]\(\/llms\/vease\/python\.txt\): 1 page/);
   assert.match(
     read("llms/vease/python.txt"),
@@ -390,6 +427,7 @@ test("without the reference: hand-written pages only, no symbols.json", async ()
   assert.ok(!fs.existsSync(path.join(outDir, "llms")));
   assert.doesNotMatch(read("llms.txt"), /symbols\.json/);
   assert.match(read("llms.txt"), /\[Vease\]\(\/reference\/vease\/index\.md\): Drive Vease\./);
+  assert.match(read("llms.txt"), /\[AI agents\]\(\/reference\/vease\/agents\.md\)/);
 });
 
 test("checkAgentFiles reports dead links, missing pages and missing anchors", async () => {

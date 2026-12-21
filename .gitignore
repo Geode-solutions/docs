@@ -7,13 +7,15 @@ public/logo-dark.svg
 public/favicon.svg
 public/favicon.ico
 public/apple-touch-icon.png
-# Generated reference pages: only the section landing pages are committed
+# Generated reference pages: only the section landing pages and the hand-written pages,
+# such as reference/vease/agents.md, are committed
 /reference/cpp/*
 !/reference/cpp/index.md
 /reference/python/*
 !/reference/python/index.md
 /reference/vease/*
 !/reference/vease/index.md
+!/reference/vease/agents.md
 /.reference-cache/
 # Included in pages: the install table, generated from scripts/reference/modules.yml by
 # scripts/install-table.mjs, and the format tables, copied by scripts/formats-table.mjs

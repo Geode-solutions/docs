@@ -24,11 +24,11 @@ function readSidebarFragment(file) {
   return items;
 }
 
-// Sidebar items of reference/<section>: its landing page, then the section's own fragment
-// reference/<section>/sidebar.json, then the fragments of its subfolders,
-// reference/<section>/*/sidebar.json, sorted by subfolder name. Before generation, only
-// the landing page.
-function referenceSidebar(section) {
+// Sidebar items of reference/<section>: its landing page and the given hand-written pages,
+// then the section's own fragment reference/<section>/sidebar.json, then the fragments of
+// its subfolders, reference/<section>/*/sidebar.json, sorted by subfolder name. Before
+// generation, only the landing page and the hand-written pages.
+function referenceSidebar(section, pages = []) {
   const dir = path.join(referenceDir, section);
   const subdirs = fs.existsSync(dir)
     ? fs
@@ -43,6 +43,7 @@ function referenceSidebar(section) {
   ];
   return [
     { text: "Overview", link: `/reference/${section}/` },
+    ...pages,
     ...fragments.flatMap(readSidebarFragment),
   ];
 }
@@ -140,7 +141,12 @@ export default defineConfig({
       "/reference/": [
         { text: "C++ API", items: referenceSidebar("cpp") },
         { text: "Python API", items: referenceSidebar("python") },
-        { text: "Vease", items: referenceSidebar("vease") },
+        {
+          text: "Vease",
+          items: referenceSidebar("vease", [
+            { text: "AI agents", link: "/reference/vease/agents" },
+          ]),
+        },
         {
           text: "File formats",
           items: [{ text: "Supported file formats", link: "/reference/formats" }],

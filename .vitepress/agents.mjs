@@ -96,12 +96,23 @@ function pageInfo(source, fallbackTitle) {
 // --- packages -------------------------------------------------------------------------
 
 // The package a reference page documents: reference/cpp/<package>[/...],
-// reference/python/<package>[/...], or vease for reference/vease/*
+// reference/python/<package>[/...], or vease for the generated pages of reference/vease/
+// (client and routes); null for the hand-written pages (see veaseOverviewPages)
 export function packageOf(page) {
   const found = page.match(/^reference\/(cpp|python)\/([^/]+?)(?:\.md|\/.+)$/);
   if (found && found[2] !== "index") return found[2];
-  if (/^reference\/vease\/.+/.test(page) && page !== "reference/vease/index.md") return "vease";
+  if (page.startsWith("reference/vease/") && languageOf(page)) return "vease";
   return null;
+}
+
+// The hand-written pages of reference/vease/, which no language list holds: the overview
+// first, then the others (the AI agents page) in the order given
+export function veaseOverviewPages(pages) {
+  const overview = "reference/vease/index.md";
+  const others = pages.filter(
+    (page) => page !== overview && page.startsWith("reference/vease/") && !languageOf(page),
+  );
+  return [...(pages.includes(overview) ? [overview] : []), ...others];
 }
 
 // The pip and import names of a package, from the header of its Python page:
@@ -226,8 +237,13 @@ export function scopeOf(qualname, language) {
 // line (grep): {description, versions, [inherited,] symbols}
 function writeSymbolFile(file, head, symbols) {
   const sorted = Object.entries(symbols).sort(([a], [b]) => (a < b ? -1 : 1));
-  const symbolLines = sorted.map(([name, value]) => `${JSON.stringify(name)}:${JSON.stringify(value)}`);
-  fs.writeFileSync(file, `${JSON.stringify(head).slice(0, -1)},\n"symbols":{\n${symbolLines.join(",\n")}\n}}\n`);
+  const symbolLines = sorted.map(
+    ([name, value]) => `${JSON.stringify(name)}:${JSON.stringify(value)}`,
+  );
+  fs.writeFileSync(
+    file,
+    `${JSON.stringify(head).slice(0, -1)},\n"symbols":{\n${symbolLines.join(",\n")}\n}}\n`,
+  );
 }
 
 // The symbols of the indexes that are not class members (methods, attributes...): classes,
@@ -261,10 +277,13 @@ function writeSymbols(root, outDir, pages, versions) {
     ["cpp", sources[0][1], CPP_INHERITED],
     ["python", sources[1][1], PYTHON_INHERITED],
   ]) {
-    for (const [qualname, symbol] of Object.entries(readJson(path.join(root, CACHE_DIR, file)) || {})) {
+    for (const [qualname, symbol] of Object.entries(
+      readJson(path.join(root, CACHE_DIR, file)) || {},
+    )) {
       // The class and the base both have a page in this build
       const owner = index?.[scopeOf(qualname, language)];
-      if (!owner || !pages.has(pageOfLink(owner.link)) || !pages.has(pageOfLink(symbol.link))) continue;
+      if (!owner || !pages.has(pageOfLink(owner.link)) || !pages.has(pageOfLink(symbol.link)))
+        continue;
       inherited[qualname] = {
         language,
         kind: symbol.kind,
@@ -424,14 +443,10 @@ export async function writeAgentFiles(siteConfig) {
         symbolsNote,
       "",
     );
-    // The Vease overview is hand-written: no language list holds it
-    if (name === "vease" && pageSet.has("reference/vease/index.md")) {
-      lines.push(
-        "## Overview",
-        "",
-        entry(info.get("reference/vease/index.md"), "reference/vease/index.md"),
-        "",
-      );
+    // The Vease overview and AI agents pages are hand-written: no language list holds them
+    const overview = name === "vease" ? veaseOverviewPages(pages) : [];
+    if (overview.length) {
+      lines.push("## Overview", "", ...overview.map((page) => entry(info.get(page), page)), "");
     }
     lines.push("## Reference", "", ...index, "");
     const guides = guidesOf.get(name) || [];
@@ -525,13 +540,19 @@ export async function writeAgentFiles(siteConfig) {
   section("Reference: C++ API", sidebarLinks(reference["C++ API"]));
   section("Reference: Python API", sidebarLinks(reference["Python API"]));
   const vease = sidebarLinks(reference["Vease"]);
+  const veaseLanguage = ({ link }) => languageOf(pageOfLink(link));
+  // The hand-written pages (overview, AI agents), then the client, then the routes
+  section(
+    "Reference: Vease",
+    vease.filter((link) => !veaseLanguage(link)),
+  );
   section(
     "Reference: Vease client",
-    vease.filter(({ link }) => !link.startsWith("/reference/vease/routes/")),
+    vease.filter((link) => veaseLanguage(link) === "python"),
   );
   section(
     "Reference: Vease HTTP routes",
-    vease.filter(({ link }) => link.startsWith("/reference/vease/routes/")),
+    vease.filter((link) => veaseLanguage(link) === "http"),
   );
   section("Reference: File formats", sidebarLinks(reference["File formats"]));
   // Any other page, so that none is missing
