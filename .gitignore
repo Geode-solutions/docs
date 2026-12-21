@@ -7,7 +7,8 @@ public/logo-dark.svg
 public/favicon.svg
 public/favicon.ico
 public/apple-touch-icon.png
-# Generated reference pages: only the section landing pages are committed
+# Generated reference pages: only the section landing pages and the hand-written pages,
+# such as reference/vease/agents.md, are committed
 /reference/cpp/*
 !/reference/cpp/index.md
 /reference/python/*

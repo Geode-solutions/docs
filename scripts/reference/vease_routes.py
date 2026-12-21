@@ -13,19 +13,20 @@
    (the routes directly under the controller, such as version and colormaps, go to
    general.md), and the sidebar fragment reference/vease/routes/sidebar.json. The routes
    used only by the Vease browser, under `internal` (`commands` and `files` in older
-   releases), are left out.
+   releases, which have no `internal`), are left out.
 4. Link each route and the method of the `vease` Python client that calls it, both ways,
    when the Python reference is there (run python_ref.py first): the resources of the
    client mirror the route tree (client_methods).
 
 Each page starts with a curl example of one of its routes (example_route), with the
 required parameters of its schema. Each route lists its methods, its full path, the client
-method that calls it, its description, then its parameters and its response as tables,
-with a Description column when the schemas have some. Nested objects are flattened with
-dotted names (`camera.zoom`), array items with brackets (`slices[].axis`), map values with
-`*` (`style.*.size`, the allowed keys in the Values column), and `$ref` resolved. A binary
-response is a file; the upload fields of UPLOAD_FIELDS are file fields of a
-multipart/form-data body.
+method that calls it, its description, then its parameters, with where they go (query
+string, JSON body or multipart/form-data body), and its response as tables, with a
+Description column when the schemas have some. Nested objects are flattened with dotted
+names (`camera.zoom`), array items with brackets (`slices[].axis`), map values with `*`
+(`style.*.size`, the allowed keys in the Values column), and `$ref` resolved. A binary
+response is a file; a request property with a `contentMediaType` is a file field of a
+multipart/form-data body (upload_fields).
 """
 
 from __future__ import annotations
@@ -58,12 +59,10 @@ CONTROLLER_ID = "api/controller/"
 GENERAL = "general"
 # Overrides the release schemas with a local vease_schemas.json
 SCHEMAS_ENV = "VEASE_SCHEMAS"
-# First segments of the routes used only by the Vease browser: `internal`, and `commands`
-# and `files` at the top level in older releases
-INTERNAL_GROUPS = ("internal", "commands", "files")
-# Route (path after controller) -> its file fields, sent as multipart/form-data: the
-# schemas type them as strings
-UPLOAD_FIELDS = {("data", "load"): ("file",)}
+# The group of the routes used only by the Vease browser, and their groups at the top level
+# in older releases, which have no `internal`
+INTERNAL = "internal"
+LEGACY_INTERNAL_GROUPS = ("commands", "files")
 # The `response` of a route that answers with a file rather than JSON
 BINARY = "binary"
 # The file that the curl example of an upload sends
@@ -110,13 +109,19 @@ class Row:
 # --- routes, pages and anchors ----------------------------------------------
 
 
-def collect_routes(controller: dict, prefix: tuple[str, ...] = ()) -> list[Route]:
+def collect_routes(controller: dict) -> list[Route]:
     """The routes of the controller tree, in schema order, but the routes used only by the
-    Vease browser (INTERNAL_GROUPS).
+    Vease browser: those of INTERNAL, or of LEGACY_INTERNAL_GROUPS when the controller has
+    no INTERNAL.
 
     A route is a node with `route` and `methods`; its path comes from its `$id`, or from
     the keys of the tree when it has none.
     """
+    skipped = (INTERNAL,) if INTERNAL in controller else LEGACY_INTERNAL_GROUPS
+    return _collect(controller, (), skipped)
+
+
+def _collect(controller: dict, prefix: tuple[str, ...], skipped: tuple[str, ...]) -> list[Route]:
     routes = []
     for key, node in controller.items():
         if not isinstance(node, dict):
@@ -127,12 +132,12 @@ def collect_routes(controller: dict, prefix: tuple[str, ...] = ()) -> list[Route
                 segments = tuple(schema_id.removeprefix(CONTROLLER_ID).split("/"))
             else:
                 segments = (*prefix, key)
-            if segments[0] in INTERNAL_GROUPS:
+            if segments[0] in skipped:
                 continue
             methods = tuple(method.upper() for method in node["methods"])
             routes.append(Route(segments, methods, node))
         else:
-            routes.extend(collect_routes(node, (*prefix, key)))
+            routes.extend(_collect(node, (*prefix, key), skipped))
     return routes
 
 
@@ -360,6 +365,8 @@ def constraints(schema: dict, roots: tuple[dict, ...] = (), seen: frozenset[str]
         found.append(f"pattern {code(schema['pattern'])}")
     if "format" in schema:
         found.append(f"format {code(schema['format'])}")
+    if "contentMediaType" in schema:
+        found.append(f"media type {code(schema['contentMediaType'])}")
     for key, symbol, exclusive_key, exclusive_symbol in (
         ("minimum", "≥", "exclusiveMinimum", ">"),
         ("maximum", "≤", "exclusiveMaximum", "<"),
@@ -517,19 +524,31 @@ def _table_or_none(rows: list[Row]) -> str:
     return render_table(rows) if rows else "None."
 
 
-def upload_fields(found: Route) -> tuple[str, ...]:
-    """The file fields of a route that its schema has: its request is then
-    multipart/form-data."""
-    properties = found.schema.get("properties", {})
-    return tuple(name for name in UPLOAD_FIELDS.get(found.segments, ()) if name in properties)
+# Where the parameters of a route that is neither a GET nor an upload go
+JSON_BODY = "As a JSON body (`Content-Type: application/json`)."
+
+
+def upload_fields(found: Route, *documents: dict) -> tuple[str, ...]:
+    """The file fields of a route: the properties of its request whose schema, `$ref`
+    resolved, has a `contentMediaType`. Its request is then multipart/form-data."""
+    roots = (found.schema, *documents)
+    return tuple(
+        name
+        for name, prop in found.schema.get("properties", {}).items()
+        if "contentMediaType" in _resolve(prop, roots, frozenset())[0]
+    )
 
 
 def _parameters(found: Route, documents: tuple[dict, ...]) -> list[str]:
-    """The parameters table, after a note on the multipart/form-data body of an upload."""
+    """The parameters table, after where they go: the query string of a GET, a
+    multipart/form-data body for an upload, else a JSON body."""
     rows = flatten(found.schema, *documents)
-    files = upload_fields(found)
+    if not rows:
+        return ["None."]
+    files = upload_fields(found, *documents)
     if not files:
-        return [_table_or_none(rows)]
+        where = "In the query string." if found.methods[0] == "GET" else JSON_BODY
+        return [where, render_table(rows)]
     rows = [replace(row, type="file") if row.name in files else row for row in rows]
     fields = "is a file field" if len(files) == 1 else "are file fields"
     names = ", ".join(code(name) for name in files)
@@ -675,10 +694,12 @@ def _form_text(value: object) -> str:
 def curl_example(found: Route, document: dict | None = None) -> str:
     """A curl command that calls a route at $VEASE_URL with the example values of its
     required parameters (example_value): in the query of a GET, as a multipart/form-data
-    body for an upload (UPLOAD_FIELDS), else as a JSON body."""
-    roots = (found.schema, *((document,) if document else ()))
+    body for an upload (upload_fields: its file fields get UPLOAD_EXAMPLE), else as a JSON
+    body."""
+    documents = (document,) if document else ()
+    roots = (found.schema, *documents)
     properties = found.schema.get("properties", {})
-    files = upload_fields(found)
+    files = upload_fields(found, *documents)
     values = {
         name: example_value(properties[name], name, roots) for name in required_parameters(found) if name not in files
     }
@@ -695,28 +716,35 @@ def curl_example(found: Route, document: dict | None = None) -> str:
     return f'curl -X {method} {url} \\\n  -H "Content-Type: application/json" \\\n  -d {body}'
 
 
-def example_route(sections: dict[tuple[str, ...], list[Route]]) -> Route:
-    """The route that the example of a page calls: an upload first, then a route with
-    required parameters, a GET first (they go in its query), else the first route."""
+def example_route(sections: dict[tuple[str, ...], list[Route]], document: dict | None = None) -> Route:
+    """The route that the example of a page calls: an upload first (upload_fields), then a
+    route with required parameters, a GET first (they go in its query), else the first
+    route."""
+    documents = (document,) if document else ()
     routes = [found for routes in sections.values() for found in routes]
     return min(
-        routes, key=lambda found: (not upload_fields(found), not required_parameters(found), found.methods[0] != "GET")
+        routes,
+        key=lambda found: (
+            not upload_fields(found, *documents),
+            not required_parameters(found),
+            found.methods[0] != "GET",
+        ),
     )
 
 
 def render_example(sections: dict[tuple[str, ...], list[Route]], document: dict | None = None) -> str:
     """The Example section of a page: the curl command of its example_route."""
-    found = example_route(sections)
+    found = example_route(sections, document)
     command = curl_example(found, document)
     text = (
-        "With `VEASE_URL` set to the URL of a running Vease, which `python -m vease status` prints, "
+        "With `VEASE_URL` set to the `url` that `python -m vease status` prints, "
         f"this calls [{code(route_name(found))}](#{route_anchor(found)})"
     )
     if required_parameters(found):
         text += " with its required parameters"
     if "<" in command:
         text += "; the values in `<…>` are placeholders"
-    text += f". [Vease]({FLOW_LINK}) shows the whole flow, from loading a file to a screenshot."
+    text += f". [Drive Vease over HTTP]({FLOW_LINK}) shows the whole flow, from loading a file to a screenshot."
     return "\n\n".join([render.heading(2, "Example", "example"), text, f"```bash\n{command}\n```"])
 
 

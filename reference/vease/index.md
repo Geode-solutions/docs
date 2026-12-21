@@ -78,7 +78,7 @@ CONTROLLER="$VEASE_URL/api/controller"
 # data, one per object of the file
 MODEL_ID=$(curl -sS -F file=@model.og_brep "$CONTROLLER/data/load" | jq -r '.response.data[0].id')
 
-# The other routes take a JSON body
+# POST routes take a JSON body, GET routes take their parameters in the query string
 curl -sS -X POST "$CONTROLLER/style/model/surfaces/coloring" \
   -H "Content-Type: application/json" \
   -d "{\"ids\": [\"$MODEL_ID\"], \"coloring\": \"random\"}"

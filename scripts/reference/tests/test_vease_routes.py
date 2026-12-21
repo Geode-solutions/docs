@@ -73,12 +73,23 @@ def test_collect_routes_skips_the_routes_of_the_vease_browser():
             "commands": {"stream": route("api/controller/internal/commands/stream", methods=["GET"])},
             "files": {"download": route("api/controller/internal/files/download", methods=["GET"])},
         },
-        # Older releases: the same routes at the top level
-        "commands": {"reply": route("api/controller/commands/reply")},
-        "files": {"upload": {"route": "/upload", "methods": ["POST"], "properties": {}}},
     }
     paths = [r.path for r in vease_routes.collect_routes(controller)]
     assert paths == [r.path for r in vease_routes.collect_routes(CONTROLLER)]
+
+
+def test_collect_routes_skips_the_top_level_commands_and_files_of_older_releases_only():
+    legacy = {
+        "commands": {"reply": route("api/controller/commands/reply")},
+        "files": {"upload": {"route": "/upload", "methods": ["POST"], "properties": {}}},
+    }
+    # Older releases: the routes of the Vease browser at the top level, without `internal`
+    paths = [r.path for r in vease_routes.collect_routes({**CONTROLLER, **legacy})]
+    assert paths == [r.path for r in vease_routes.collect_routes(CONTROLLER)]
+    # With `internal`, they are routes like the others
+    controller = {**CONTROLLER, **legacy, "internal": {}}
+    paths = [r.path for r in vease_routes.collect_routes(controller)]
+    assert "/api/controller/commands/reply" in paths and "/api/controller/files/upload" in paths
 
 
 def test_collect_routes_uses_the_tree_keys_without_an_id():
@@ -458,10 +469,16 @@ def test_render_route_has_the_heading_the_parameters_and_the_response():
         "### POST /api/controller/style/mesh/points/color {#post-style-mesh-points-color}\n\n"
         "```http\nPOST /api/controller/style/mesh/points/color\n```"
     )
-    assert "**Parameters**\n\n| Name | Type | Required | Values |" in markdown
+    assert "**Parameters**\n\nAs a JSON body (`Content-Type: application/json`).\n\n| Name |" in markdown
     assert "| `color` | `string` | yes |  |" in markdown
     assert "**Response**\n\n| Name | Type | Required | Values |" in markdown
     assert "| `statusCode` | `integer` | yes |  |" in markdown
+
+
+def test_render_route_parameters_of_a_get_route_go_in_the_query_string():
+    schema = route("api/controller/data/details", methods=["GET"], properties={"id": {"type": "string"}})
+    markdown = vease_routes.render_route(Route(("data", "details"), ("GET",), schema), 2)
+    assert "**Parameters**\n\nIn the query string.\n\n| Name | Type | Required | Values |" in markdown
 
 
 def test_render_route_shows_its_description_under_the_request_line():
@@ -481,24 +498,41 @@ def test_render_route_binary_response_is_a_file():
 
 
 def test_render_route_upload_field_is_a_multipart_file():
-    schema = route(
-        "api/controller/data/load",
-        properties={"file": {"type": "string", "description": "The file to load."}},
-        required=["file"],
-    )
+    upload = {"type": "string", "contentMediaType": "application/octet-stream", "description": "The file to load."}
+    schema = route("api/controller/data/load", properties={"file": upload}, required=["file"])
     markdown = vease_routes.render_route(Route(("data", "load"), ("POST",), schema), 2)
     assert (
         "**Parameters**\n\n"
         "The request body is `multipart/form-data`, not JSON: `file` is a file field.\n\n"
         "| Name | Type | Required | Values | Description |"
     ) in markdown
-    assert "| `file` | `file` | yes |  | The file to load. |" in markdown
+    assert "| `file` | `file` | yes | media type `application/octet-stream` | The file to load. |" in markdown
 
 
-def test_render_route_without_the_upload_field_has_no_multipart_note():
+def test_render_route_without_an_upload_field_has_no_multipart_note():
+    # Vease 4.5.0: data/load has no properties
     schema = route("api/controller/data/load")
     markdown = vease_routes.render_route(Route(("data", "load"), ("POST",), schema), 2)
     assert "multipart" not in markdown and "**Parameters**\n\nNone." in markdown
+    # A string without a media type is not a file
+    schema = route("api/controller/data/load", properties={"file": {"type": "string"}})
+    markdown = vease_routes.render_route(Route(("data", "load"), ("POST",), schema), 2)
+    assert "multipart" not in markdown and "As a JSON body" in markdown
+
+
+def test_upload_fields_are_the_properties_with_a_media_type():
+    schema = route(
+        "api/controller/data/import",
+        properties={
+            "model": {"$ref": "#/$defs/File"},
+            "name": {"type": "string"},
+            "texture": {"type": "string", "contentMediaType": "image/png"},
+            "settings": {"type": "object", "properties": {"file": {"$ref": "#/$defs/File"}}},
+        },
+        **{"$defs": {"File": {"type": "string", "contentMediaType": "application/octet-stream"}}},
+    )
+    found = Route(("data", "import"), ("POST",), schema)
+    assert vease_routes.upload_fields(found) == ("model", "texture")
 
 
 def test_render_route_links_its_python_client_method_under_the_request_line():
@@ -539,11 +573,11 @@ def test_render_page_starts_with_a_curl_example_and_links_the_client_methods():
     assert markdown.index("## Example {#example}") < markdown.index("## GET /api/controller/data/list")
     assert (
         "## Example {#example}\n\n"
-        "With `VEASE_URL` set to the URL of a running Vease, which `python -m vease status` prints, "
+        "With `VEASE_URL` set to the `url` that `python -m vease status` prints, "
         "this calls [`POST /api/controller/data/delete`](#post-data-delete) with its required "
         "parameters; the values in `<…>` are placeholders. "
-        "[Vease](/reference/vease/#drive-vease-over-http) shows the whole flow, from loading a "
-        "file to a screenshot.\n\n"
+        "[Drive Vease over HTTP](/reference/vease/#drive-vease-over-http) shows the whole flow, "
+        "from loading a file to a screenshot.\n\n"
         '```bash\ncurl -X POST "$VEASE_URL/api/controller/data/delete" \\\n'
         '  -H "Content-Type: application/json" \\\n'
         '  -d \'{"ids": ["<ids>"]}\'\n```'
@@ -552,7 +586,7 @@ def test_render_page_starts_with_a_curl_example_and_links_the_client_methods():
     # Without parameters: no placeholders
     general = vease_routes.group_routes(vease_routes.collect_routes(CONTROLLER))["general"]
     markdown = vease_routes.render_page("general", general, "4.4.0")
-    assert "this calls [`GET /api/controller/colormaps`](#get-colormaps). [Vease]" in markdown
+    assert "this calls [`GET /api/controller/colormaps`](#get-colormaps). [Drive Vease over HTTP]" in markdown
     assert '```bash\ncurl "$VEASE_URL/api/controller/colormaps"\n```' in markdown
 
 
@@ -625,7 +659,8 @@ def test_curl_example_of_a_post_route_without_required_parameters_sends_an_empty
 
 
 def test_curl_example_of_an_upload_sends_a_multipart_form():
-    schema = route("api/controller/data/load", properties={"file": {"type": "string"}}, required=["file"])
+    upload = {"file": {"type": "string", "contentMediaType": "application/octet-stream"}}
+    schema = route("api/controller/data/load", properties=upload, required=["file"])
     assert vease_routes.curl_example(Route(("data", "load"), ("POST",), schema)) == (
         'curl -F file=@model.og_brep "$VEASE_URL/api/controller/data/load"'
     )
@@ -640,7 +675,7 @@ def test_example_route_prefers_an_upload_then_a_get_with_parameters_then_paramet
     plain = make(("data", "list"), ("GET",))
     post = make(("data", "delete"), required=["ids"])
     get = make(("data", "details"), ("GET",), required=["id"])
-    upload = make(("data", "load"), required=["file"])
+    upload = make(("data", "import"), properties={"file": {"type": "string", "contentMediaType": "model/gltf"}})
     assert vease_routes.example_route({(): [plain, post, get, upload]}) == upload
     assert vease_routes.example_route({(): [plain, post, get]}) == get
     assert vease_routes.example_route({(): [plain, post]}) == post
