@@ -30,7 +30,8 @@ Each module is a wheel of its own, which installs the wheels it depends on:
 The modules are released together: the [Reference](/reference/#install) page lists the
 versions documented on this site, and the other packages, commercial ones included. To
 install exactly these versions, pin every package you use:
-`pip install opengeode-core==20.8.0 opengeode-io==8.7.1`.
+
+<!--@include: ./_partials/install-pinned.md-->
 
 Then import the packages:
 
