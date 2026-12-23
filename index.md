@@ -24,8 +24,14 @@ features:
   - title: C++ and Python
     details: The guides give each example in both languages, tested against the released versions.
     link: /guides
+  - title: Vease
+    details: The desktop app to view and style geomodels and meshes, driven from Python, HTTP or an AI agent.
+    link: /reference/vease/
   - title: Reference
-    details: Every class and function of the C++ and Python APIs, and the supported file formats.
+    details: Every class and function of the C++ and Python APIs.
     link: /reference/
+  - title: File formats
+    details: The mesh and model file formats that OpenGeode and its modules load and save.
+    link: /reference/formats
 ---
 

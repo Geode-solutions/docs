@@ -136,6 +136,13 @@ export default defineConfig({
           ],
         },
         {
+          text: "Vease",
+          items: [
+            { text: "Drive Vease", link: "/reference/vease/" },
+            { text: "How the controller works", link: "/reference/vease/controller" },
+          ],
+        },
+        {
           text: "C++",
           items: [
             { text: "Use OpenGeode in a C++ project", link: "/guides/cpp-project" },
