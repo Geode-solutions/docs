@@ -188,3 +188,16 @@
 .vp-doc p {
   margin: 8px 0;
 }
+
+/**
+ * Diagrams: an SVG in an <img> cannot follow the theme, so the diagrams are drawn in the
+ * light brand colours, on the lightest light surface in both themes. Vite inlines the
+ * smallest ones as data URLs.
+ * -------------------------------------------------------------------------- */
+
+.vp-doc img[src$='.svg'],
+.vp-doc img[src^='data:image/svg+xml'] {
+  padding: 16px;
+  background: var(--geode-light-surface-bright);
+  border-radius: var(--geode-radius-container);
+}
