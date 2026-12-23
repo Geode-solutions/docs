@@ -17,6 +17,9 @@ Its controller lets another program drive it:
 - the [MCP endpoint](/reference/vease/agents), through which AI agents drive Vease with
   tools.
 
+[How the controller works](/reference/vease/controller) explains what the three share: errors
+and timeouts, the desktop app and cloud instances, data ids and style targets.
+
 ## Install
 
 ```bash
@@ -93,5 +96,6 @@ curl -sS -X POST "$CONTROLLER/export/screenshot" \
 
 Every route answers with JSON, `{"statusCode": 200, "response": ...}`, the result being in
 `response`. A failed request gets an error status, with the reason in the `description` of
-its body. The page of each group of routes starts with a curl example, and each route links
-to the client method that calls it.
+its body: see [Errors and timeouts](/reference/vease/controller#errors-and-timeouts). The page of
+each group of routes starts with a curl example, and each route links to the client method that
+calls it.
