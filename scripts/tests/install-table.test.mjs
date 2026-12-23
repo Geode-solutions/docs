@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { inlineIncludes } from "../../.vitepress/agents.mjs";
-import { installTable, readModules } from "../install-table.mjs";
+import { installPinned, installTable, readModules, readVersions } from "../install-table.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -40,9 +40,34 @@ test("only the open-source packages link to their GitHub releases", () => {
     table,
     /\(https:\/\/github\.com\/Geode-solutions\/OpenGeode-Inspector_Geosciences\/releases\)/u,
   );
-  assert.match(table, /`geode-simplex` \| C\+\+, Python \| .* \| commercial \|/u);
-  assert.match(table, /`vease` \| Python client, HTTP \| .* \| — \|/u);
+  assert.match(table, /`geode-simplex` \| — \| C\+\+, Python \| .* \| commercial \|/u);
+  assert.match(table, /`vease` \| — \| Python client, HTTP \| .* \| — \|/u);
   assert.equal(table.match(/github\.com/gu).length, 1);
+});
+
+test("the install table gives the documented version of each package", () => {
+  const modules = [
+    { name: "opengeode-core", import: "opengeode", title: "OpenGeode", section: "open-source" },
+    { name: "geode-simplex", import: "y", title: "Geode-Simplex", section: "commercial" },
+  ];
+  const table = installTable(modules, { "opengeode-core": "1.2.3" });
+  assert.match(table, /`opengeode-core` \| 1\.2\.3 \|/u);
+  assert.match(table, /`geode-simplex` \| — \|/u);
+});
+
+test("the pinned command takes the versions of the lock, and none without it", () => {
+  assert.match(
+    installPinned({ "opengeode-core": "1.2.3", "opengeode-io": "4.5.6" }),
+    /^pip install opengeode-core==1\.2\.3 opengeode-io==4\.5\.6$/mu,
+  );
+  assert.match(installPinned({}), /^pip install opengeode-core opengeode-io$/mu);
+  assert.deepEqual(readVersions(path.join(os.tmpdir(), "no-such-lock.json")), {});
+});
+
+test("guides/install.md includes the pinned command and names no version itself", () => {
+  const page = fs.readFileSync(path.join(ROOT, "guides", "install.md"), "utf-8");
+  assert.match(page, /<!--@include: \.\/_partials\/install-pinned\.md-->/u);
+  assert.doesNotMatch(page, /==\d/u);
 });
 
 test("reference/index.md includes the generated install table", () => {

@@ -6,6 +6,7 @@ import { defineConfig } from "vitepress";
 import { pagefindPlugin } from "vitepress-plugin-pagefind";
 import { writeAgentFiles } from "./agents.mjs";
 import { phosphorIconsPlugin } from "./phosphor.mjs";
+import { compareSearchResults, keepSearchQuery } from "./search.mjs";
 
 const hostname = "https://docs.geode-solutions.com";
 
@@ -69,7 +70,11 @@ export default defineConfig({
     // Pagefind indexes the built site at the end of `vitepress build`, so there is no
     // separate indexing script. The language label of code blocks is not indexed.
     plugins: [
-      pagefindPlugin({ excludeSelector: ["div[class*='language-'] > span.lang"] }),
+      pagefindPlugin({
+        excludeSelector: ["div[class*='language-'] > span.lang"],
+        customSearchQuery: keepSearchQuery,
+        sort: compareSearchResults,
+      }),
       phosphorIconsPlugin(),
     ],
   },
@@ -128,6 +133,13 @@ export default defineConfig({
           items: [
             { text: "Geological models", link: "/guides/geosciences" },
             { text: "Check validity", link: "/guides/inspector" },
+          ],
+        },
+        {
+          text: "Vease",
+          items: [
+            { text: "Drive Vease", link: "/reference/vease/" },
+            { text: "How the controller works", link: "/reference/vease/controller" },
           ],
         },
         {

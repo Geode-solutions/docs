@@ -34,6 +34,13 @@ class and function.
 - [Check validity](/guides/inspector): find the issues of a mesh or a model with
   OpenGeode-Inspector.
 
+## Vease
+
+- [Drive Vease](/reference/vease/): the desktop app to view and style geomodels and meshes,
+  from the `vease` Python client, over HTTP or from an AI agent.
+- [How the controller works](/reference/vease/controller): errors and timeouts, the desktop
+  app and cloud instances, data ids and style targets.
+
 ## C++
 
 - [Use OpenGeode in a C++ project](/guides/cpp-project): CMake packages, targets, library

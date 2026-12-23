@@ -1,30 +1,30 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="500" height="180" viewBox="0 0 500 180">
   <title>The deletion of the isolated vertex 0: the vertices 1, 2, 3, 4 become 0, 1, 2, 3</title>
-  <circle cx="40" cy="140" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <text x="8" y="168" style="font-family:Arial;font-size:25px;fill:#26A69A">0</text>
-  <path d="M 118,59 H 188 V 137 H 118 Z" style="fill:#b2dfdb;stroke:none" />
-  <path d="M 115,56 H 191 V 140 H 115 Z" style="fill:none;stroke:#26A69A;stroke-width:1" />
-  <text x="146.0" y="107.0" style="font-family:Arial;font-size:25px;fill:#26A69A">0</text>
-  <circle cx="115" cy="140" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <circle cx="115" cy="56" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <circle cx="191" cy="140" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <circle cx="191" cy="56" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <text x="109" y="167" style="font-family:Arial;font-size:25px;fill:#26A69A">1</text>
-  <text x="92" y="54" style="font-family:Arial;font-size:25px;fill:#26A69A">2</text>
-  <text x="195" y="165" style="font-family:Arial;font-size:25px;fill:#26A69A">3</text>
-  <text x="202" y="54" style="font-family:Arial;font-size:25px;fill:#26A69A">4</text>
-  <g transform="rotate(45 40 140)" style="fill:#bc0000;stroke:none"><rect x="23" y="136.2" width="34" height="7.6" /><rect x="36.2" y="123" width="7.6" height="34" /></g>
-  <path d="M 260,88.36 v 19.28 h 33 v 13.06 l 22.08,-22.08 -22.39,-22.39 v 12.75 z" style="fill:#26a69a;stroke:#26A69A;stroke-width:0.94" />
-  <path d="M 383,59 H 453 V 137 H 383 Z" style="fill:#b2dfdb;stroke:none" />
-  <path d="M 380,56 H 456 V 140 H 380 Z" style="fill:none;stroke:#26A69A;stroke-width:1" />
-  <text x="411.0" y="107.0" style="font-family:Arial;font-size:25px;fill:#26A69A">0</text>
-  <circle cx="380" cy="140" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <circle cx="380" cy="56" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <circle cx="456" cy="140" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <circle cx="456" cy="56" r="5.714" style="fill:#00695c;stroke:#ffffff;stroke-width:1" />
-  <text x="374" y="167" style="font-family:Arial;font-size:25px;fill:#26A69A">0</text>
-  <text x="357" y="54" style="font-family:Arial;font-size:25px;fill:#26A69A">1</text>
-  <text x="460" y="165" style="font-family:Arial;font-size:25px;fill:#26A69A">2</text>
-  <text x="467" y="54" style="font-family:Arial;font-size:25px;fill:#26A69A">3</text>
+  <circle cx="40" cy="140" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <text x="8" y="168" style="font-family:Arial;font-size:25px;fill:#31444b">0</text>
+  <path d="M 118,59 H 188 V 137 H 118 Z" style="fill:#c5d2d0;stroke:none" />
+  <path d="M 115,56 H 191 V 140 H 115 Z" style="fill:none;stroke:#31444b;stroke-width:1" />
+  <text x="146.0" y="107.0" style="font-family:Arial;font-size:25px;fill:#31444b">0</text>
+  <circle cx="115" cy="140" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <circle cx="115" cy="56" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <circle cx="191" cy="140" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <circle cx="191" cy="56" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <text x="109" y="167" style="font-family:Arial;font-size:25px;fill:#31444b">1</text>
+  <text x="92" y="54" style="font-family:Arial;font-size:25px;fill:#31444b">2</text>
+  <text x="195" y="165" style="font-family:Arial;font-size:25px;fill:#31444b">3</text>
+  <text x="202" y="54" style="font-family:Arial;font-size:25px;fill:#31444b">4</text>
+  <g transform="rotate(45 40 140)" style="fill:#8f3326;stroke:none"><rect x="23" y="136.2" width="34" height="7.6" /><rect x="36.2" y="123" width="7.6" height="34" /></g>
+  <path d="M 260,88.36 v 19.28 h 33 v 13.06 l 22.08,-22.08 -22.39,-22.39 v 12.75 z" style="fill:#31444b;stroke:#31444b;stroke-width:0.94" />
+  <path d="M 383,59 H 453 V 137 H 383 Z" style="fill:#c5d2d0;stroke:none" />
+  <path d="M 380,56 H 456 V 140 H 380 Z" style="fill:none;stroke:#31444b;stroke-width:1" />
+  <text x="411.0" y="107.0" style="font-family:Arial;font-size:25px;fill:#31444b">0</text>
+  <circle cx="380" cy="140" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <circle cx="380" cy="56" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <circle cx="456" cy="140" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <circle cx="456" cy="56" r="5.714" style="fill:#0c2825;stroke:#ffffff;stroke-width:1" />
+  <text x="374" y="167" style="font-family:Arial;font-size:25px;fill:#31444b">0</text>
+  <text x="357" y="54" style="font-family:Arial;font-size:25px;fill:#31444b">1</text>
+  <text x="460" y="165" style="font-family:Arial;font-size:25px;fill:#31444b">2</text>
+  <text x="467" y="54" style="font-family:Arial;font-size:25px;fill:#31444b">3</text>
 </svg>

@@ -18,8 +18,8 @@ finds them with `find_package` and links their imported targets.
 
 Each open-source release on GitHub has an archive per platform:
 `<Name>-<version>-ubuntu.tar.gz`, `<Name>-<version>-rhel.tar.gz` and
-`<Name>-<version>-win64.zip`, as `OpenGeode-20.8.0-ubuntu.tar.gz` in the
-[OpenGeode 20.8.0 release](https://github.com/Geode-solutions/OpenGeode/releases/tag/v20.8.0).
+`<Name>-<version>-win64.zip`, as in the
+[OpenGeode releases](https://github.com/Geode-solutions/OpenGeode/releases).
 Each one also exists with a `-private` suffix: take the archives without it. Take the archives of the versions listed on the
 [Reference](/reference/#install) page: they are released together. An archive holds the
 headers, the libraries, the third-party libraries they need and the CMake configuration
