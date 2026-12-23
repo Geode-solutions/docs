@@ -144,6 +144,7 @@ export default defineConfig({
         {
           text: "Vease",
           items: referenceSidebar("vease", [
+            { text: "How the controller works", link: "/reference/vease/controller" },
             { text: "AI agents", link: "/reference/vease/agents" },
           ]),
         },
