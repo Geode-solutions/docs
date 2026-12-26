@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 import cpp_ref
+import download
 import render
 import versions
 from versions import Module
@@ -133,7 +134,7 @@ def test_release_assets_fall_back_to_https_when_gh_fails(monkeypatch):
         return io.BytesIO(json.dumps({"assets": [{"name": "Lib-1.0.0-ubuntu.tar.gz"}]}).encode())
 
     monkeypatch.setattr(cpp_ref, "_gh", gh_fails)
-    monkeypatch.setattr(cpp_ref.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(download.urllib.request, "urlopen", urlopen)
     assert cpp_ref.release_assets("Lib", "1.0.0") == ["Lib-1.0.0-ubuntu.tar.gz"]
     assert urls == ["https://api.github.com/repos/Geode-solutions/Lib/releases/tags/v1.0.0"]
 
@@ -146,7 +147,7 @@ def test_download_asset_falls_back_to_https_when_gh_fails(monkeypatch, tmp_path)
         return io.BytesIO(b"archive")
 
     monkeypatch.setattr(cpp_ref, "_gh", gh_fails)
-    monkeypatch.setattr(cpp_ref.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(download.urllib.request, "urlopen", urlopen)
     path = cpp_ref.download_asset("Lib", "1.0.0", "Lib-1.0.0-ubuntu.tar.gz", tmp_path)
     assert path.read_bytes() == b"archive"
     assert urls == ["https://github.com/Geode-solutions/Lib/releases/download/v1.0.0/Lib-1.0.0-ubuntu.tar.gz"]

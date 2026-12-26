@@ -37,12 +37,12 @@ import tarfile
 import tempfile
 import textwrap
 import time
-import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+import download
 import render
 import versions
 from versions import CACHE_DIR, ROOT, Module
@@ -136,8 +136,7 @@ def release_assets(repo: str, version: str) -> list[str]:
         output = _gh("release", "view", f"v{version}", "-R", f"Geode-solutions/{repo}", "--json", "assets")
     except (FileNotFoundError, subprocess.CalledProcessError) as error:
         log.info("%s: gh release view failed (%s): listing the assets over HTTPS", repo, _gh_failure(error))
-        with urllib.request.urlopen(RELEASE_API.format(repo=repo, version=version), timeout=60) as response:
-            output = response.read()
+        output = download.fetch(RELEASE_API.format(repo=repo, version=version), timeout=60)
     return [asset["name"] for asset in json.loads(output)["assets"]]
 
 
@@ -151,8 +150,7 @@ def download_asset(repo: str, version: str, asset: str, directory: Path) -> Path
     except (FileNotFoundError, subprocess.CalledProcessError) as error:
         log.info("%s: gh release download failed (%s): downloading over HTTPS", repo, _gh_failure(error))
     url = DOWNLOAD_URL.format(repo=repo, version=version, asset=asset)
-    with urllib.request.urlopen(url, timeout=300) as response, target.open("wb") as out:
-        shutil.copyfileobj(response, out)
+    target.write_bytes(download.fetch(url, timeout=300))
     return target
 
 
@@ -181,9 +179,9 @@ def fetch_headers(name: str, repo: str, version: str, directory: Path) -> Path |
     if directory.exists():
         shutil.rmtree(directory)
     directory.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=directory.parent, prefix="download-") as download:
+    with tempfile.TemporaryDirectory(dir=directory.parent, prefix="download-") as temporary:
         start = time.monotonic()
-        tarball = download_asset(repo, version, asset, Path(download))
+        tarball = download_asset(repo, version, asset, Path(temporary))
         count = extract_headers(tarball, include_dir)
         tarball.unlink()
     if count == 0:

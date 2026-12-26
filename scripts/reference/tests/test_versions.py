@@ -1,7 +1,10 @@
+import io
 import json
+import urllib.error
 
 import pytest
 
+import download
 import versions
 from versions import Module
 
@@ -162,3 +165,23 @@ def test_main_without_warnings_resolves_only(monkeypatch, tmp_path, caplog):
     with caplog.at_level("WARNING", logger="reference.versions"):
         assert versions.main([]) == 0
     assert len(caplog.records) >= 2
+
+
+def test_fetch_versions_survives_a_503(monkeypatch):
+    answers = iter(
+        [
+            urllib.error.HTTPError("https://example.com", 503, "Backend.max_conn reached", None, None),
+            io.BytesIO(json.dumps(VERSIONS).encode()),
+            io.BytesIO(json.dumps(VERSIONS_WEB).encode()),
+        ]
+    )
+
+    def urlopen(url, timeout):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(download.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(download.time, "sleep", lambda delay: None)
+    assert versions.fetch_versions() == (VERSIONS, VERSIONS_WEB)
