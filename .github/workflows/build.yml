@@ -45,7 +45,7 @@ jobs:
           DOXYGEN_SHA256: 14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90
         run: |
           archive="doxygen-$DOXYGEN_VERSION.linux.bin.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$archive" \
             "https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN_VERSION//./_}/$archive"
           echo "$DOXYGEN_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
@@ -164,7 +164,12 @@ jobs:
             repo=${entry%%:*}
             version=$(jq -r --arg package "${entry#*:}" '.packages[$package]' .reference-cache/versions.lock.json)
             archive="$repo-$version-ubuntu.tar.gz"
-            gh release download "v$version" --repo "Geode-solutions/$repo" --pattern "$archive" --dir "$RUNNER_TEMP/archives"
+            # A few attempts: a transient failure of GitHub must not fail the build
+            for delay in 5 15 30 0; do
+              gh release download "v$version" --repo "Geode-solutions/$repo" --pattern "$archive" --dir "$RUNNER_TEMP/archives" --clobber && break
+              [ "$delay" -gt 0 ] || exit 1
+              sleep "$delay"
+            done
             mkdir -p "$RUNNER_TEMP/packages/$repo"
             tar -xzf "$RUNNER_TEMP/archives/$archive" -C "$RUNNER_TEMP/packages/$repo"
           done

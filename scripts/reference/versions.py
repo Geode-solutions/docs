@@ -22,11 +22,12 @@ import json
 import logging
 import os
 import sys
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+
+import download
 
 VERSIONS_URL = "https://raw.githubusercontent.com/Geode-solutions/Versions/master/"
 VERSIONS_FILES = ("versions.json", "versions_web.json")
@@ -89,11 +90,8 @@ def load_modules(path: Path = MODULES_YML) -> list[Module]:
 
 def fetch_versions(base_url: str = VERSIONS_URL) -> tuple[list[dict], list[dict]]:
     """The entries of versions.json and versions_web.json, from Versions master."""
-    files = []
-    for name in VERSIONS_FILES:
-        with urllib.request.urlopen(base_url + name, timeout=60) as response:
-            files.append(json.load(response))
-    return files[0], files[1]
+    versions, versions_web = (json.loads(download.fetch(base_url + name, timeout=60)) for name in VERSIONS_FILES)
+    return versions, versions_web
 
 
 def resolve_versions(

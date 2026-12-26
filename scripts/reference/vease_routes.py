@@ -41,11 +41,11 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import urllib.request
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import crosslink
+import download
 import render
 import versions
 from versions import CACHE_DIR, ROOT
@@ -842,8 +842,7 @@ def _download(version: str, directory: Path) -> Path:
         detail = getattr(error, "stderr", "") or error
         log.info("gh release download failed (%s): downloading over HTTPS", str(detail).strip())
     url = f"https://github.com/{REPO}/releases/download/v{version}/{name}"
-    with urllib.request.urlopen(url, timeout=120) as response, tarball.open("wb") as out:
-        shutil.copyfileobj(response, out)
+    tarball.write_bytes(download.fetch(url, timeout=120))
     return tarball
 
 
