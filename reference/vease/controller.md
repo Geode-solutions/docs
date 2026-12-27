@@ -44,6 +44,7 @@ A failed request gets an error status and a JSON body, with the reason in `descr
 | Status | Meaning | What to do |
 | --- | --- | --- |
 | `400` | The parameters are not valid, or Vease refuses the command. | Fix the request: `description` names the problem. |
+| `401` | Cloud instance only: the request has no token, or a wrong one. | Send the [token of the instance](#cloud-token). |
 | `409` | [`data/load`](/reference/vease/routes/data#post-data-load) only: a project import is still running, and would replace the data loaded now. | Retry once the import is done. |
 | `503` | Vease is not ready: no window is open, or it did not finish loading. | Open Vease or wait for it, then retry. |
 | `500` | The command failed, did not answer in time, or lost its window. | Read `description`. After a timeout or a lost connection, check the state of Vease first. |
@@ -93,20 +94,54 @@ https://vease.geode-solutions.com/?cloud_url=<host>#cloud_token=<token>
 ```
 
 The Geode-solutions Cloud API gives the `<host>` and the `<token>` when it starts the
-instance. The tab connects at once, and shows the app after a login.
+instance, as `url` and `token`. The tab connects at once, and shows the app after a login.
 
 - **The tab must stay open**, as the window of the desktop app: the controller works
   through it.
 - **Sign the tab in** by hand, or from a program with
   [`auth/login`](/reference/vease/routes/auth#post-auth-login), which takes a Firebase custom
   token instead of a password.
-- **Keep the host and the link private.** The link holds the token of the instance, and
-  the controller routes do not check who calls them: anyone who knows the host can call
-  them.
+- **Keep the token and the link private.** The token gives full access to the instance until
+  it is closed, and the link holds it: share them like a password.
 - **Exports are written on the instance**, not on the machine of the caller.
 
 [Demo-VeaseAPI](https://github.com/Geode-solutions/Demo-VeaseAPI) shows the whole flow: it
 starts an instance, opens and signs in its tab, then loads a file through the controller.
+
+#### Send the token {#cloud-token}
+
+Every request to a cloud instance needs its token, in the `Authorization: Bearer <token>`
+header. Without it, or with a wrong one, the instance answers `401`. A program needs two
+values, the Vease URL and the token:
+
+- in the Vease tab, the **Infos** page gives both, with snippets ready to paste, in
+  its card **Connect a script or an agent**;
+- a program that starts the instance gets them from the answer of the Cloud API: the Vease
+  URL is `https://<url>/server`.
+
+With `curl`:
+
+```bash
+VEASE_URL="https://<host>/server"
+VEASE_TOKEN="<token>"
+curl -sS -H "Authorization: Bearer $VEASE_TOKEN" "$VEASE_URL/api/controller/data/list"
+```
+
+With the [Python client](/reference/vease/client):
+
+```python no-run
+from vease import Vease
+
+vease = Vease.connect("https://<host>/server", token="<token>")
+print(vease.data.list())
+```
+
+To keep the token out of the script, set the `VEASE_URL` and `VEASE_TOKEN` environment
+variables: `Vease.connect()` then needs no argument. `VEASE_TOKEN` goes with `VEASE_URL`
+only: with a URL passed to `connect`, pass `token` too.
+
+An AI agent sends the same header: see
+[Connect an agent to a cloud Vease](/reference/vease/agents#connect-an-agent-cloud).
 
 ## Data, types and targets {#data-types-and-targets}
 

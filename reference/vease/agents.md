@@ -12,9 +12,10 @@ Vease shows: the loaded data, their attributes and style, the viewers and their 
 ## The MCP endpoint {#mcp-endpoint}
 
 The endpoint is the `/mcp` path of the Vease URL, for instance `http://127.0.0.1:3000/mcp`.
-It uses the Streamable HTTP transport of MCP. It needs no token or header.
+It uses the Streamable HTTP transport of MCP. The endpoint of the desktop app needs no token
+or header; the one of a [cloud Vease](#connect-an-agent-cloud) needs its token.
 
-Vease chooses its port when it starts, so the URL changes from one start to the next.
+The desktop app chooses its port when it starts, so the URL changes from one start to the next.
 With the [`vease` package installed](/reference/vease/#install), start Vease from a
 terminal: it prints the endpoint as `mcp_url`.
 
@@ -62,6 +63,42 @@ some also ask for its transport, `"type": "http"`:
 ```
 
 When Vease starts again on another port, update the URL.
+
+### Cloud Vease {#connect-an-agent-cloud}
+
+The endpoint of a cloud Vease is `https://<host>/server/mcp`. It needs the token of the
+instance, in an `Authorization` header: the client must be able to send a header.
+[Send the token](/reference/vease/controller#cloud-token) tells where to find the Vease URL
+and the token.
+
+In Claude Code:
+
+```bash
+claude mcp add --transport http vease "https://<host>/server/mcp" \
+  --header "Authorization: Bearer <token>"
+```
+
+In the configuration file of another MCP client:
+
+```json
+{
+  "mcpServers": {
+    "vease": {
+      "type": "http",
+      "url": "https://<host>/server/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+```
+
+The configuration then holds the token: keep it private. Each instance has its own host and
+token, so update both for another instance.
+
+The tools that take a file path, `load-file` and `export`, read and write on the instance,
+not on the machine of the agent.
 
 ## Tools {#tools}
 

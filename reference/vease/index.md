@@ -99,3 +99,6 @@ Every route answers with JSON, `{"statusCode": 200, "response": ...}`, the resul
 its body: see [Errors and timeouts](/reference/vease/controller#errors-and-timeouts). The page of
 each group of routes starts with a curl example, and each route links to the client method that
 calls it.
+
+A cloud Vease is driven the same way, once each request carries the token of its instance:
+see [Cloud instance](/reference/vease/controller#cloud-instance).
