@@ -102,7 +102,7 @@ instance, as `url` and `token`. The tab connects at once, and shows the app afte
   [`auth/login`](/reference/vease/routes/auth#post-auth-login), which takes a Firebase custom
   token instead of a password.
 - **Keep the token and the link private.** The token gives full access to the instance until
-  it is closed, and the link holds it: share them like a password.
+  it is closed, and the link holds it: treat them like a password.
 - **Exports are written on the instance**, not on the machine of the caller.
 
 [Demo-VeaseAPI](https://github.com/Geode-solutions/Demo-VeaseAPI) shows the whole flow: it
@@ -122,8 +122,8 @@ values, the Vease URL and the token:
 With `curl`:
 
 ```bash
-VEASE_URL="https://<host>/server"
-VEASE_TOKEN="<token>"
+export VEASE_URL="https://<host>/server"
+export VEASE_TOKEN="<token>"
 curl -sS -H "Authorization: Bearer $VEASE_TOKEN" "$VEASE_URL/api/controller/data/list"
 ```
 

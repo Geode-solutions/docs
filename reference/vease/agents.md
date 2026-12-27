@@ -74,7 +74,7 @@ and the token.
 In Claude Code:
 
 ```bash
-claude mcp add --transport http vease "https://<host>/server/mcp" \
+claude mcp add --transport http vease-cloud "https://<host>/server/mcp" \
   --header "Authorization: Bearer <token>"
 ```
 
@@ -83,7 +83,7 @@ In the configuration file of another MCP client:
 ```json
 {
   "mcpServers": {
-    "vease": {
+    "vease-cloud": {
       "type": "http",
       "url": "https://<host>/server/mcp",
       "headers": {
@@ -95,7 +95,8 @@ In the configuration file of another MCP client:
 ```
 
 The configuration then holds the token: keep it private. Each instance has its own host and
-token, so update both for another instance.
+token, so update both for another instance. In Claude Code, run
+`claude mcp remove vease-cloud` before adding another instance.
 
 The tools that take a file path, `load-file` and `export`, read and write on the instance,
 not on the machine of the agent.
